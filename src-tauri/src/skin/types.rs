@@ -535,6 +535,15 @@ pub struct AppConfig {
     /// 关闭则隐藏皮肤照常全速渲染（兼容依赖隐藏期精确计时的场景）。
     #[serde(default = "default_pause_rendering_when_hidden")]
     pub pause_rendering_when_hidden: bool,
+    /// 实验：共享皮肤渲染进程（默认关，**完全退出应用重启后生效**）。
+    /// 开启后所有窗口的 WebView2 参数追加 `--process-per-site`——同源皮肤
+    ///（都走 http://skin.localhost）合并到一个 renderer，省掉每个 renderer
+    /// 的进程固定开销（本机 7 皮肤实测：renderer 8→2、WebView 私有内存 −27%、
+    /// 工作集 −40%）。代价：皮肤之间失去崩溃/卡死隔离（一张崩/卡会波及全部）。
+    /// WebView2 官方把 browser flags 定位为开发/诊断用途、不保证长期支持，
+    /// 故为实验开关。设置页「通用」（实验区）。
+    #[serde(default)]
+    pub share_renderer_process: bool,
     /// 内置族皮肤首装种子已落（安装包打包的 isles-* 已装进 skins 目录并归入
     /// 「默认皮肤」组）：一次性标记——用户删过的皮肤不复活、组被删过不重建。
     #[serde(default)]
@@ -674,6 +683,7 @@ impl Default for AppConfig {
             webview2_floor_noticed: false,
             titlebar_warnings: default_titlebar_warnings(),
             pause_rendering_when_hidden: default_pause_rendering_when_hidden(),
+            share_renderer_process: false,
             bundled_skins_seeded: false,
             focus_mode_action: default_focus_mode_action(),
             focus_mode_auto_fullscreen: false,

@@ -308,6 +308,9 @@ pub fn run() {
                 dskin_arg(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()));
             let language = app_config.language.clone();
             let hot_reload = app_config.hot_reload;
+            // 渲染进程共享是「启动时落定」的会话级开关（运行期改会造出参数
+            // 不一致的窗口），必须在任何 WebView2 建窗之前取值
+            let share_renderer = app_config.share_renderer_process;
             app.manage(AppState {
                 registry: SkinWindowRegistry::new(),
                 config: Mutex::new(app_config),
@@ -374,6 +377,10 @@ pub fn run() {
                     focus::startup_recover(&h).await;
                 });
             }
+
+            // 管理器窗是第一个 WebView2：环境/浏览器进程在此定型，共享开关
+            // 必须在此之前落定（见 factory::SHARE_RENDERER_PROCESS 头注）
+            factory::set_renderer_sharing(share_renderer);
 
             // Create manager window — center on screen, hidden on startup.
             // User opens it from the tray icon.（关窗即销毁、唤回重建的
@@ -558,6 +565,7 @@ pub fn run() {
             commands::get_titlebar_warnings,
             commands::set_titlebar_warnings,
             commands::set_pause_rendering_when_hidden,
+            commands::set_share_renderer_process,
             commands::set_skin_frozen,
             commands::open_release_page,
             commands::open_repo_page,
@@ -742,7 +750,7 @@ pub(crate) fn create_manager_window(app: &tauri::AppHandle) -> Option<tauri::Web
     )
     .background_color(tauri::webview::Color(bg_r, bg_g, bg_b, 255))
     // 浏览器参数（全环境统一，纪律见 factory::WEBVIEW_BROWSER_ARGS 头注）
-    .additional_browser_args(factory::WEBVIEW_BROWSER_ARGS)
+    .additional_browser_args(factory::browser_args())
     .title("Driftlet")
     .inner_size(960.0, 640.0)
     .min_inner_size(640.0, 460.0)

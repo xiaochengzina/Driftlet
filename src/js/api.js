@@ -294,6 +294,9 @@ const API = {
   setPauseRenderingWhenHidden(on) {
     return invoke('set_pause_rendering_when_hidden', { on });
   },
+  setShareRendererProcess(on) {
+    return invoke('set_share_renderer_process', { on });
+  },
   setSkinFrozen(skinId, on) {
     return invoke('set_skin_frozen', { skinId, on });
   },

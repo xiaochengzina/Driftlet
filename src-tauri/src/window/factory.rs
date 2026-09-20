@@ -979,7 +979,7 @@ pub fn create_skin_window(
     // Coordinates are logical pixels, matching the values stored in config.
     let window = WebviewWindowBuilder::new(app, &label, webview_url)
         // 浏览器参数（全环境统一，纪律见 WEBVIEW_BROWSER_ARGS 头注）
-        .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+        .additional_browser_args(browser_args())
         // 窗口标题（任务管理器/Alt+Tab 可见性有限的无框工具窗）：取当前默认
         // 语言的解析名，单语言皮肤回退后的名字也能正确出现
         .title(skin.manifest.display_name(crate::i18n::DEFAULT_LANG))
@@ -1834,6 +1834,35 @@ pub fn clear_skin_menu_items(skin_id: &str) {
 #[cfg(target_os = "windows")]
 pub(crate) const WEBVIEW_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeAutofill,msEdgeShopping,msEdgeWallet --disk-cache-size=67108864";
 
+/// 「共享皮肤渲染进程」实验开关的**会话内取值**：只在启动时按 config 落定一次。
+/// WebView2 的浏览器参数在「环境/浏览器进程」创建时确定，运行期改会造出参数
+/// 不一致的窗口——违反本模块头注的纪律②（同环境所有窗口参数必须一致）。故设置
+/// 页改动只落盘，完全退出应用重启后生效。所有建窗统一经 browser_args() 取串。
+#[cfg(target_os = "windows")]
+static SHARE_RENDERER_PROCESS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// 共享档参数串：基础串仍是单一事实源，运行期拼一次（勿另抄一份字面量）。
+#[cfg(target_os = "windows")]
+static SHARED_BROWSER_ARGS: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("{} --process-per-site", WEBVIEW_BROWSER_ARGS));
+
+/// 启动时落定本会话是否共享（见 SHARE_RENDERER_PROCESS 头注）。
+#[cfg(target_os = "windows")]
+pub fn set_renderer_sharing(on: bool) {
+    SHARE_RENDERER_PROCESS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 全部建窗点统一取的参数串（皮肤 / 管理器 / 日志窗——同环境必须一致）。
+#[cfg(target_os = "windows")]
+pub fn browser_args() -> &'static str {
+    if SHARE_RENDERER_PROCESS.load(std::sync::atomic::Ordering::Relaxed) {
+        SHARED_BROWSER_ARGS.as_str()
+    } else {
+        WEBVIEW_BROWSER_ARGS
+    }
+}
+
 /// 渲染节流可见性提示（ICoreWebView2Controller.SetIsVisible）：告诉
 /// WebView2「用户现在看不到这块内容」，页面随即按浏览器后台标签页节流——
 /// rAF 停发、CSS 动画暂停、定时器降频，visibilityState 转 "hidden" 并触发
@@ -2202,5 +2231,26 @@ pub fn track_skin_popup_menu(
         );
         let _ = DestroyMenu(menu);
         choice.0 as u32
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    /// 实验开关：browser_args() 在基础串与「基础串 + --process-per-site」之间
+    /// 切换，且共享档必须是基础串的超集（wry 默认三项与缓存上限不能丢）。
+    #[test]
+    fn browser_args_toggles_process_per_site() {
+        set_renderer_sharing(false);
+        assert_eq!(browser_args(), WEBVIEW_BROWSER_ARGS);
+        assert!(!browser_args().contains("--process-per-site"));
+
+        set_renderer_sharing(true);
+        assert!(browser_args().contains("--process-per-site"));
+        assert!(browser_args().starts_with(WEBVIEW_BROWSER_ARGS));
+
+        set_renderer_sharing(false);
+        assert_eq!(browser_args(), WEBVIEW_BROWSER_ARGS);
     }
 }

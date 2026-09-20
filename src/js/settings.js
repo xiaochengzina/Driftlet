@@ -28,6 +28,7 @@ export default class Settings {
     this.updateCheck = true;
     this.titlebarWarnings = true;
     this.pauseRenderingHidden = true;
+    this.shareRendererProcess = false;
     this.activeTab = 'general';
   }
 
@@ -42,6 +43,8 @@ export default class Settings {
     this.titlebarWarnings = config.titlebar_warnings !== false;
     // 默认开：仅显式存了 false 才视为关闭（与后端 serde default 一致）
     this.pauseRenderingHidden = config.pause_rendering_when_hidden !== false;
+    // 默认关：仅显式存了 true 才算开启（实验开关）
+    this.shareRendererProcess = config.share_renderer_process === true;
 
     this.render();
   }
@@ -112,6 +115,16 @@ export default class Settings {
             </div>
             <label class="toggle">
               <input type="checkbox" id="cfg-prh" ${this.pauseRenderingHidden ? 'checked' : ''}>
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="settings-row">
+            <div>
+              <label>${t('settings.shareRenderer')}</label>
+              <div class="hint">${t('settings.shareRendererHint')}</div>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="cfg-shr" ${this.shareRendererProcess ? 'checked' : ''}>
               <span class="slider"></span>
             </label>
           </div>
@@ -237,6 +250,19 @@ export default class Settings {
         showToast(on ? t('settings.pauseRenderingHiddenOn') : t('settings.pauseRenderingHiddenOff'), on ? 'success' : 'info');
       } catch (err) {
         // 保存失败回滚勾选态（对齐皮肤编辑器开关的回滚语义）
+        e.target.checked = !on;
+        showToast(t('common.setFailed') + String(err), 'error');
+      }
+    };
+
+    // 实验：共享皮肤渲染进程（仅落盘；WebView2 浏览器参数在环境创建时定型，
+    // 运行期改会造出参数不一致的窗口——必须完全退出应用重启才生效）
+    overlay.querySelector('#cfg-shr').onchange = async (e) => {
+      const on = e.target.checked;
+      try {
+        await API.setShareRendererProcess(on);
+        showToast(on ? t('settings.shareRendererOn') : t('settings.shareRendererOff'), on ? 'success' : 'info');
+      } catch (err) {
         e.target.checked = !on;
         showToast(t('common.setFailed') + String(err), 'error');
       }

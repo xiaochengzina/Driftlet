@@ -158,6 +158,7 @@ pub const COMMAND_POLICIES: &[(&str, Gate)] = &[
     ("get_titlebar_warnings", Gate::ManagerOnly),
     ("set_titlebar_warnings", Gate::ManagerOnly),
     ("set_pause_rendering_when_hidden", Gate::ManagerOnly),
+    ("set_share_renderer_process", Gate::ManagerOnly),
     ("set_skin_frozen", Gate::ManagerOnly),
     ("open_release_page", Gate::ManagerOnly),
     ("open_repo_page", Gate::ManagerOnly),
@@ -384,7 +385,7 @@ mod tests {
     fn gate_distribution_snapshot() {
         let count =
             |pred: fn(&Gate) -> bool| COMMAND_POLICIES.iter().filter(|(_, g)| pred(g)).count();
-        assert_eq!(count(|g| matches!(g, Gate::ManagerOnly)), 70);
+        assert_eq!(count(|g| matches!(g, Gate::ManagerOnly)), 71);
         assert_eq!(count(|g| matches!(g, Gate::LogWindow)), 2);
         assert_eq!(count(|g| matches!(g, Gate::Ungated)), 2);
         assert_eq!(count(|g| matches!(g, Gate::SkinLabel)), 4);
@@ -392,6 +393,6 @@ mod tests {
         assert_eq!(count(|g| matches!(g, Gate::ControlTarget)), 7);
         assert_eq!(count(|g| matches!(g, Gate::AnyPerm)), 1);
         assert_eq!(count(|g| matches!(g, Gate::Perm(_))), 38);
-        assert_eq!(COMMAND_POLICIES.len(), 132);
+        assert_eq!(COMMAND_POLICIES.len(), 133);
     }
 }

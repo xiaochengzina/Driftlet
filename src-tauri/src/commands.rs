@@ -3118,6 +3118,24 @@ pub fn set_pause_rendering_when_hidden(
         .map_err(|e| trf(&lang, Key::ConfigSaveFailed, &[&e.to_string()]))
 }
 
+/// 实验：共享皮肤渲染进程开关（默认关）。**只在启动时生效**——WebView2 的浏览器
+/// 参数在环境创建时确定，运行期改会造出参数不一致的窗口，故这里只落盘，界面提示
+/// 「完全退出应用后重启生效」。取值与生效点见 factory::SHARE_RENDERER_PROCESS 头注。
+#[tauri::command]
+pub fn set_share_renderer_process(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    on: bool,
+) -> Result<(), String> {
+    require_manager(&window)?;
+    let state = app.state::<AppState>();
+    let lang = state.lang();
+    let mut config = state.config.lock().unwrap_or_else(|e| e.into_inner());
+    config.share_renderer_process = on;
+    config::save_config(&state.config_dir, &config)
+        .map_err(|e| trf(&lang, Key::ConfigSaveFailed, &[&e.to_string()]))
+}
+
 /// 跳转 GitHub 最新 release 下载页。URL 后端固定（不接受前端入参）；
 /// 复用皮肤接口的 open_target_impl（Windows = ShellExecuteW 直开默认浏览器）。
 #[tauri::command]
@@ -3892,7 +3910,7 @@ pub(crate) fn open_log_window_impl(app: &AppHandle) -> Result<(), String> {
     )
     .background_color(tauri::webview::Color(bg_r, bg_g, bg_b, 255))
     // 浏览器参数（全环境统一，纪律见 factory::WEBVIEW_BROWSER_ARGS 头注）
-    .additional_browser_args(factory::WEBVIEW_BROWSER_ARGS)
+    .additional_browser_args(factory::browser_args())
     .title("Driftlet")
     .inner_size(860.0, 540.0)
     .min_inner_size(560.0, 360.0)
