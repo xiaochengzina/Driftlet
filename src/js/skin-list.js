@@ -4,7 +4,7 @@
 import API from './api.js';
 import showToast from './toast.js';
 import { t } from './i18n.js';
-import { esc, escAttr, dispName, confirmDialog, bindEsc, closeOnMaskClick } from './dom.js';
+import { esc, escAttr, dispName, skinStatus, confirmDialog, bindEsc, closeOnMaskClick } from './dom.js';
 
 export default class SkinList {
   constructor(container, { onSelect } = {}) {
@@ -154,7 +154,7 @@ export default class SkinList {
       const ownerName = (owner && owner !== gid)
         ? (this.groups.find(x => x.id === owner)?.name || '') : '';
       const checked = gid ? owner === gid : false;
-      const statusClass = !s.loaded ? 'unloaded' : s.hidden ? 'hidden' : 'loaded';
+      const { cls: statusClass } = skinStatus(s);
       return `
         <label class="group-edit-skin">
           <input type="checkbox" data-skin-id="${escAttr(s.id)}"${checked ? ' checked' : ''}>
@@ -613,10 +613,11 @@ export default class SkinList {
 
   renderCard(skin) {
     const selected = skin.id === this.selectedId ? ' selected' : '';
-    // 状态三档：未加载（灰）/ 已加载但窗口不可见 = 已隐藏（黄）/ 运行中（绿）。
-    // hidden 由后端按真实窗口可见性（is_visible）下发，不是热键簿记
-    const statusClass = !skin.loaded ? 'unloaded' : skin.hidden ? 'hidden' : 'loaded';
-    const statusText = !skin.loaded ? t('common.unloaded') : skin.hidden ? t('common.hidden') : t('common.running');
+    // 状态四档：未加载（灰）/ 已隐藏（黄）/ 已冻结（青碧）/ 运行中（绿）。
+    // hidden 由后端按真实窗口可见性（is_visible）下发，frozen 由冻结集合下发，
+    // 隐藏优先级恒高于冻结（隐藏时内容本就不可见，定格无从谈起）
+    const { cls: statusClass, textKey } = skinStatus(skin);
+    const statusText = t(textKey);
     const deleteTitle = skin.loaded ? t('list.unloadBeforeDelete') : t('common.deleteSkin');
     const deleteDisabled = skin.loaded ? ' disabled' : '';
     const loadBtnHtml = skin.loaded

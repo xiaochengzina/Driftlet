@@ -39,6 +39,25 @@ export function dispDesc(info) {
   return getLang() === 'en' ? (en || zh) : (zh || en);
 }
 
+/**
+ * 皮肤状态四档（单一事实源，勿再内联复制——审查 B-4）：未加载 → 已隐藏
+ * → 已冻结 → 运行中。hidden 由后端按真实窗口可见性下发，frozen 由冻结
+ * 集合下发；隐藏恒优先于冻结（隐藏时内容本就不可见）。
+ * 返回 { cls, textKey }：只需要样式类的调用方取 .cls，需要文案的取
+ * t(textKey)。
+ */
+export function skinStatus(skin) {
+  const cls = !skin?.loaded ? 'unloaded'
+    : skin.hidden ? 'hidden'
+    : skin.frozen ? 'frozen'
+    : 'loaded';
+  const textKey = cls === 'unloaded' ? 'common.unloaded'
+    : cls === 'hidden' ? 'common.hidden'
+    : cls === 'frozen' ? 'common.frozen'
+    : 'common.running';
+  return { cls, textKey };
+}
+
 /** Esc 关闭：window 级 capture keydown；返回解绑函数，关闭后必须调用摘除 */
 export function bindEsc(onEsc) {
   const onKey = (e) => {

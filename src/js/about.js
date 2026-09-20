@@ -53,7 +53,18 @@ export default class AboutPanel {
         </div>
       </div>`;
     document.body.appendChild(overlay);
-    const close = () => { unbindEsc(); overlay.remove(); };
+    // 叠层期间临时摘掉关于面板自身的 Esc，避免一次 Esc 关掉两层；
+    // 协议层关闭后归还（遮罩点击本就只关上层——审查 A-7）
+    this._unbindEsc?.();
+    this._unbindEsc = null;
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      unbindEsc();
+      overlay.remove();
+      this._unbindEsc = bindEsc(() => this.close());
+    };
     const unbindEsc = bindEsc(close);
     closeOnMaskClick(overlay, close);
     overlay.querySelector('.panel-close').onclick = close;

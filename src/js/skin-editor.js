@@ -16,8 +16,13 @@ import { listen } from '@tauri-apps/api/event';
 // 吸附间距上限：上游事实源 = src-tauri/src/window/snap.rs 的 MAX_SNAP_GAP
 //（跨进程镜像——改上游常量必须同步这里）
 const SNAP_GAP_MAX = 200;
+// 以下上限同样是与 src-tauri/src/skin/types.rs 的跨进程镜像（改上游必须同步）：
+const MAX_DIMENSION = 10000;  // MAX_DIMENSION（宽高上限，px）
+const MIN_ZOOM_PCT = 50;      // MIN_ZOOM（0.5）
+const MAX_ZOOM_PCT = 200;     // MAX_ZOOM（2.0）
+const MIN_OPACITY_PCT = 10;   // MIN_OPACITY（0.1）
 import { t, getLang } from './i18n.js';
-import { esc, escAttr, dispName, confirmDialog, bindHotkeyCapture } from './dom.js';
+import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture } from './dom.js';
 import { renderPermChipsHTML } from './perms.js';
 
 // 调色板缺省预设色（skin.json 未声明 options 时）
@@ -57,6 +62,7 @@ export default class SkinEditor {
     this.unlistenMoved = null;
     this.unlistenResized = null;
     this.unlistenSetting = null;
+    this.unlistenWinCfg = null;
     this.activeTab = 'general';
     this._gen = 0; // 代际计数：并发 load 时只有最新一代允许落 UI（同 install-wizard.js）
   }
@@ -76,6 +82,12 @@ export default class SkinEditor {
     if (this.unlistenSetting) {
       this.unlistenSetting();
       this.unlistenSetting = null;
+    }
+    // window-config-changed 的句柄同样必须在重进前摘除——:194 会直接覆写
+    // this.unlistenWinCfg，漏摘 = 每次 load 泄漏一个监听器（审查 A-5）
+    if (this.unlistenWinCfg) {
+      this.unlistenWinCfg();
+      this.unlistenWinCfg = null;
     }
 
     // 切换皮肤时回到「窗口」页；同皮肤刷新 = 数据回灌，不播入场动画（防闪）
@@ -404,6 +416,7 @@ export default class SkinEditor {
     const opacityPct = Math.round((cfg.opacity || 1) * 100);
     const generalHidden = hasCustom && this.activeTab !== 'general';
     const customHidden = this.activeTab !== 'custom';
+    const st = skinStatus(d);
 
     this.container.innerHTML = `
       <div class="config-panel" ${animate ? '' : 'style="animation:none"'}>
@@ -415,7 +428,7 @@ export default class SkinEditor {
             ${renderPermChipsHTML(d.permissions)}
             ${(d.origin_name || d.origin) ? `<div class="copy-origin">${t('editor.copyOrigin', { name: esc(d.origin_name || (d.origin || '').split('@')[0]) })}${d.origin_update ? ` · <span class="copy-origin-update">${t('editor.copyOriginUpdate', { version: esc(d.origin_update) })}</span>` : ''}</div>` : ''}
           </div>
-          <span class="status-badge ${!d.loaded ? 'unloaded' : d.hidden ? 'hidden' : 'loaded'}"><span class="status-dot"></span>${!d.loaded ? t('common.unloaded') : d.hidden ? t('common.hidden') : t('common.running')}</span>
+          <span class="status-badge ${st.cls}"><span class="status-dot"></span>${t(st.textKey)}</span>
         </div>
 
         ${hasCustom ? `
@@ -434,7 +447,7 @@ export default class SkinEditor {
               <span class="slider-value" id="opacity-val">${opacityPct}%</span>
             </div>
             <input type="range" class="range-slider" id="cfg-opacity"
-              min="10" max="100" value="${opacityPct}"
+              min="${MIN_OPACITY_PCT}" max="100" value="${opacityPct}"
               ${!d.loaded ? 'disabled' : ''}>
           </div>
         </div>
@@ -511,10 +524,10 @@ export default class SkinEditor {
             <div><label>${t('editor.size')}</label></div>
             <div class="num-inputs">
               <label>${t('editor.width')} <input type="number" id="cfg-width"
-                value="${cfg.width}" min="1" max="10000"
+                value="${cfg.width}" min="1" max="${MAX_DIMENSION}"
                 ${!d.loaded ? 'disabled' : ''}></label>
               <label>${t('editor.height')} <input type="number" id="cfg-height"
-                value="${cfg.height}" min="1" max="10000"
+                value="${cfg.height}" min="1" max="${MAX_DIMENSION}"
                 ${!d.loaded ? 'disabled' : ''}></label>
             </div>
           </div>
@@ -539,7 +552,7 @@ export default class SkinEditor {
             </div>
             <span class="hint cfg-slider-hint">${t('editor.zoomHint')}</span>
             <input type="range" class="range-slider" id="cfg-zoom"
-              min="50" max="200" step="5"
+              min="${MIN_ZOOM_PCT}" max="${MAX_ZOOM_PCT}" step="5"
               value="${Math.round((cfg.zoom ?? 1) * 100)}"
               ${!d.loaded ? 'disabled' : ''}>
           </div>
@@ -584,6 +597,10 @@ export default class SkinEditor {
               <!-- 显隐切换钮：与卸载同一坑位逻辑（当前状态取反），
                    skins-visibility-changed 事件路径重灌编辑器后标签自翻 -->
               ${d.loaded ? `<button class="action-btn" id="btn-toggle-visibility">${d.hidden ? t('editor.showSkin') : t('editor.hideSkin')}</button>` : ''}
+              <!-- 冻结/解冻（运行时动作，不持久化）：标签随冻结态翻转；
+                   后端经 sync_tray_toggle_item 发 skins-visibility-changed，
+                   编辑器重灌后标签自翻（与显隐钮同一路径） -->
+              ${d.loaded ? `<button class="action-btn" id="btn-freeze">${d.frozen ? t('editor.unfreeze') : t('editor.freeze')}</button>` : ''}
             </div>
             <div class="action-row">
               ${d.loaded ? `<button class="action-btn" id="btn-reload">${t('editor.reload')}</button>` : ''}
@@ -1120,6 +1137,23 @@ export default class SkinEditor {
       try {
         await API.setSkinVisibility(this.skinId, !nextHidden);
         this.showToast(t(nextHidden ? 'editor.skinHidden' : 'editor.skinShown'), 'info');
+      } catch (err) {
+        btn.disabled = false;
+        this.showToast(String(err), 'error');
+      }
+    });
+
+    // 冻结/解冻（运行时动作）：目标态 = 当前 frozen 取反。后端 set_skin_frozen
+    // 走 sync_tray_toggle_item 漏斗，连带发 skins-visibility-changed——编辑器
+    // 重灌后按钮标签与页眉「已冻结」徽标一起翻新（与显隐钮同路径，成功不手动
+    // 复位按钮，避免与重灌竞态）
+    this.container.querySelector('#btn-freeze')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      const next = !this.detail.frozen;
+      try {
+        await API.setSkinFrozen(this.skinId, next);
+        this.showToast(t(next ? 'editor.frozenOn' : 'editor.frozenOff'), 'info');
       } catch (err) {
         btn.disabled = false;
         this.showToast(String(err), 'error');

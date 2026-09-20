@@ -398,6 +398,7 @@ pub fn build_skin_info_list(
                 description_en: skin.manifest.description_en.clone(),
                 loaded,
                 hidden,
+                frozen: crate::window::factory::is_skin_frozen(&skin.id),
                 preview,
             }
         })

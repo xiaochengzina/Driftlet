@@ -281,4 +281,6 @@
     syncMenu();   // 管理器侧改尺寸也要翻转菜单勾选
   });
   document.addEventListener("desk-language-changed", () => { applyStatic(); render(); });
+  // 长跑自刷新（§3.7）：清单持久化在 settings，无状态，24h 一刷回基线
+  Isles.selfRefresh(24 * 3600 * 1000);
 })();

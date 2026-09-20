@@ -420,4 +420,7 @@
   // 先按空闲态首刷（不等存档 IO），存档回来若有进行中的计时会覆盖重绘
   //（render 内含 syncTick——节拍随相位自动收放，不再常驻裸 interval）
   load().then(() => { render(); syncMenu(); tick(); });
+  // 长跑自刷新（§3.7）：只在就绪态刷——进行中的计时是用户状态，
+  // 到点再延后重试（默认 1h 后）
+  Isles.selfRefresh(24 * 3600 * 1000, () => st.phase === "idle");
 })();

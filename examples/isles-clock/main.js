@@ -98,4 +98,6 @@
   buildDots();
   applyStatic();
   start();
+  // 长跑自刷新（§3.7）：无状态表盘，24h 一刷回基线
+  Isles.selfRefresh(24 * 3600 * 1000);
 })();

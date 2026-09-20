@@ -27,6 +27,7 @@ export default class Settings {
     this.hotReload = false;
     this.updateCheck = true;
     this.titlebarWarnings = true;
+    this.pauseRenderingHidden = true;
     this.activeTab = 'general';
   }
 
@@ -39,6 +40,8 @@ export default class Settings {
     // 默认开：仅显式存了 false 才视为关闭（与后端 serde default 一致）
     this.updateCheck = config.update_check !== false;
     this.titlebarWarnings = config.titlebar_warnings !== false;
+    // 默认开：仅显式存了 false 才视为关闭（与后端 serde default 一致）
+    this.pauseRenderingHidden = config.pause_rendering_when_hidden !== false;
 
     this.render();
   }
@@ -99,6 +102,16 @@ export default class Settings {
             </div>
             <label class="toggle">
               <input type="checkbox" id="cfg-tbwarnings" ${this.titlebarWarnings ? 'checked' : ''}>
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="settings-row">
+            <div>
+              <label>${t('settings.pauseRenderingHidden')}</label>
+              <div class="hint">${t('settings.pauseRenderingHiddenHint')}</div>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="cfg-prh" ${this.pauseRenderingHidden ? 'checked' : ''}>
               <span class="slider"></span>
             </label>
           </div>
@@ -209,6 +222,19 @@ export default class Settings {
         await API.setTitlebarWarnings(on);
         window.dispatchEvent(new CustomEvent('driftlet:titlebar-warnings-changed'));
         showToast(on ? t('settings.titlebarWarningsOn') : t('settings.titlebarWarningsOff'), on ? 'success' : 'info');
+      } catch (err) {
+        // 保存失败回滚勾选态（对齐皮肤编辑器开关的回滚语义）
+        e.target.checked = !on;
+        showToast(t('common.setFailed') + String(err), 'error');
+      }
+    };
+
+    // 隐藏时暂停渲染开关（仅持久化；已隐藏的皮肤随下次显隐循环生效）
+    overlay.querySelector('#cfg-prh').onchange = async (e) => {
+      const on = e.target.checked;
+      try {
+        await API.setPauseRenderingWhenHidden(on);
+        showToast(on ? t('settings.pauseRenderingHiddenOn') : t('settings.pauseRenderingHiddenOff'), on ? 'success' : 'info');
       } catch (err) {
         // 保存失败回滚勾选态（对齐皮肤编辑器开关的回滚语义）
         e.target.checked = !on;

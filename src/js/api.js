@@ -291,6 +291,12 @@ const API = {
   setTitlebarWarnings(on) {
     return invoke('set_titlebar_warnings', { on });
   },
+  setPauseRenderingWhenHidden(on) {
+    return invoke('set_pause_rendering_when_hidden', { on });
+  },
+  setSkinFrozen(skinId, on) {
+    return invoke('set_skin_frozen', { skinId, on });
+  },
 
   openReleasePage() {
     return invoke('open_release_page');

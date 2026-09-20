@@ -321,6 +321,8 @@ pub struct SkinInfo {
     /// 已加载但窗口当前不可见（全局快捷键/托盘/Alt+F4 隐藏）——真实窗口
     /// 状态（IsWindowVisible），不是「按没按过热键」的簿记
     pub hidden: bool,
+    /// 已手动冻结（演示层定格显示中；运行时状态，不持久化）
+    pub frozen: bool,
     /// Absolute path to preview image (preview.png / preview.jpg) if present
     pub preview: Option<String>,
 }
@@ -343,6 +345,8 @@ pub struct SkinDetail {
     pub loaded: bool,
     /// 同 SkinInfo.hidden：已加载但窗口当前不可见（真实窗口状态）
     pub hidden: bool,
+    /// 已手动冻结（演示层定格显示中；运行时状态，不持久化）
+    pub frozen: bool,
     /// skin.json 声明的敏感权限（原样透传，前端按分级展示）
     pub permissions: Vec<String>,
     pub config: SkinRuntimeConfig,
@@ -524,6 +528,12 @@ pub struct AppConfig {
     /// WebView2 运行时低于渲染地板（在后）。设置页「通用」可关。
     #[serde(default = "default_titlebar_warnings")]
     pub titlebar_warnings: bool,
+    /// 隐藏皮肤时暂停渲染（默认开）：隐藏落地后 SetIsVisible(false)，页面按
+    /// 后台标签页节流（rAF/动画停、定时器降频 1/s，隐藏 >5 分钟后 intensive
+    /// throttling 降至 1/min——计时器类到点提醒在该窗口内最晚约晚 1 分钟）。
+    /// 关闭则隐藏皮肤照常全速渲染（兼容依赖隐藏期精确计时的场景）。
+    #[serde(default = "default_pause_rendering_when_hidden")]
+    pub pause_rendering_when_hidden: bool,
     /// 内置族皮肤首装种子已落（安装包打包的 isles-* 已装进 skins 目录并归入
     /// 「默认皮肤」组）：一次性标记——用户删过的皮肤不复活、组被删过不重建。
     #[serde(default)]
@@ -551,6 +561,10 @@ fn default_update_check() -> bool {
 }
 
 fn default_titlebar_warnings() -> bool {
+    true
+}
+
+fn default_pause_rendering_when_hidden() -> bool {
     true
 }
 
@@ -658,6 +672,7 @@ impl Default for AppConfig {
             allow_elevated: false,
             webview2_floor_noticed: false,
             titlebar_warnings: default_titlebar_warnings(),
+            pause_rendering_when_hidden: default_pause_rendering_when_hidden(),
             bundled_skins_seeded: false,
             focus_mode_action: default_focus_mode_action(),
             focus_mode_auto_fullscreen: false,

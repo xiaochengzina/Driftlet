@@ -92,6 +92,20 @@ pub fn sync_tray_toggle_item(app: &AppHandle) {
         let _ = item.set_checked(visible);
     }
 
+    // ②b 托盘「皮肤冻结」子菜单勾选态（审查 A-2：此前该漏斗漏同步冻结项，
+    //    只有 muda 原生点击自翻——管理器命令/专注模式改冻结态时勾选漂移）。
+    //    口径 = 手动冻结集合（is_skin_frozen），勾选与徽标同源。
+    let frz_items: Vec<(String, tauri::menu::CheckMenuItem<tauri::Wry>)> = {
+        let items = state
+            .skin_frz_items
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        items.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    };
+    for (id, item) in frz_items {
+        let _ = item.set_checked(crate::window::factory::is_skin_frozen(&id));
+    }
+
     let item = state
         .toggle_item
         .lock()

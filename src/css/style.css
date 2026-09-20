@@ -63,6 +63,10 @@
   --success-soft: rgba(14, 122, 79, 0.1);
   /* 状态徽标描边（.status-badge.loaded 等信号灯 hairline） */
   --success-ring: rgba(14, 122, 79, 0.35);
+  /* 已冻结状态色（青碧冰色——与海浪蓝 accent、成功绿、警示黄都拉开层级） */
+  --frozen: #177a7a;
+  --frozen-soft: rgba(31, 138, 138, 0.12);
+  --frozen-ring: rgba(31, 138, 138, 0.35);
 
   /* 海图网格线（空态背景）与预览框细点阵 */
   --chart-line: rgba(14, 117, 195, 0.05);
@@ -142,6 +146,10 @@
   --success: #46c48d;
   --success-soft: rgba(70, 196, 141, 0.14);
   --success-ring: rgba(70, 196, 141, 0.35);
+  /* 已冻结状态色（青碧冰色） */
+  --frozen: #4ec9c9;
+  --frozen-soft: rgba(78, 201, 201, 0.14);
+  --frozen-ring: rgba(78, 201, 201, 0.35);
 
   /* 海图网格线（空态背景）与预览框细点阵 */
   --chart-line: rgba(170, 200, 225, 0.05);
@@ -887,6 +895,17 @@ body.hover-ok .skin-card.selected:hover {
   color: var(--text-faint);
 }
 
+/* 已冻结（演示层定格显示中）：青碧冰色信号灯，与 loaded 同款 hairline + 光点 */
+.status-badge.frozen {
+  border-color: var(--frozen-ring);
+  background: var(--frozen-soft);
+  color: var(--frozen);
+}
+
+.status-badge.frozen .status-dot {
+  box-shadow: 0 0 6px currentColor;
+}
+
 .skin-delete-btn {
   position: absolute;
   top: 6px;
@@ -995,6 +1014,14 @@ body.hover-ok .load-btn.unload:not(:disabled):hover {
 .compact-status.unloaded {
   color: var(--text-faint);
   opacity: 0.6;
+}
+
+.compact-status.frozen {
+  color: var(--frozen);
+}
+
+.compact-status.frozen .status-dot {
+  box-shadow: 0 0 6px currentColor;
 }
 
 /* ── 皮肤分组（侧栏分组管理）：组头行 + 组体；「未分组」是内置虚拟组 ── */
@@ -2199,7 +2226,7 @@ body.hover-ok .range-slider::-webkit-slider-thumb:hover {
   background: transparent;
   border: none;
   border-radius: var(--radius-sm);
-  transition: background 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+  transition: background 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease), transform 0.12s var(--ease);
 }
 
 body.hover-ok .cfg-tab:hover {
@@ -3382,6 +3409,7 @@ body.hover-ok .theme-btn:not(:disabled):hover {
 .cfg-chip:not(:disabled):active,
 .cfg-step-btn:not(:disabled):active,
 .cfg-segment:not(:disabled):active,
+.cfg-tab:not(:disabled):active,
 .search-toggle:not(:disabled):active,
 .group-more:not(:disabled):active,
 .group-new:not(:disabled):active,
@@ -3791,6 +3819,7 @@ body.hover-ok .theme-btn:not(:disabled):hover {
   .cfg-chip:not(:disabled):active,
   .cfg-step-btn:not(:disabled):active,
   .cfg-segment:not(:disabled):active,
+.cfg-tab:not(:disabled):active,
   .search-toggle:not(:disabled):active,
   .group-more:not(:disabled):active,
   .group-new:not(:disabled):active,

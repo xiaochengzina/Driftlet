@@ -298,4 +298,6 @@
   restart();
   syncMenu();
   Isles.onMidnight(refresh);   // 跨零点即重拉（dayKey 失效不等下个刷新节拍）
+  // 长跑自刷新（§3.7）：数据落地即无状态，24h 一刷回基线
+  Isles.selfRefresh(24 * 3600 * 1000);
 })();

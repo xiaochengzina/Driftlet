@@ -47,14 +47,14 @@ static RUNTIME: Mutex<Runtime> = Mutex::new(Runtime {
     busy: false,
 });
 
-/// 当前动作偏好档（"unload" 之外一律按 hide 归一）
+/// 当前动作偏好档（"unload"/"freeze" 之外一律按 hide 归一）
 fn current_action(app: &AppHandle) -> &'static str {
     let state = app.state::<AppState>();
     let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
-    if cfg.focus_mode_action == "unload" {
-        "unload"
-    } else {
-        "hide"
+    match cfg.focus_mode_action.as_str() {
+        "unload" => "unload",
+        "freeze" => "freeze",
+        _ => "hide",
     }
 }
 
@@ -174,6 +174,17 @@ async fn enter_inner(app: &AppHandle, trigger: Trigger) -> Result<usize, String>
             }
         }
         crate::hotkey::sync_tray_toggle_item(app);
+    } else if action == "freeze" {
+        // 冻结档：不隐藏不卸载，只停演示层（rAF 降 1fps + CSS 动画暂停——
+        // 画面定格但照常显示；无淡出——它本就留在屏幕上）。登记进模式集合：
+        // show 漏斗 / 建窗 / 5s 自愈据此对模式成员同样重注（审查 A-3）
+        for id in &snapshot {
+            if let Some(window) = state.registry.get(id) {
+                crate::window::factory::register_focus_frozen(id);
+                let _ = window.eval(crate::window::factory::FREEZE_FRAME_JS);
+                affected += 1;
+            }
+        }
     } else {
         // 与命令层同两把生命周期锁（批量并发卸载，不进并发交错——
         // 并发只在锁内这一批之间，见 run_skins_concurrent 头注）
@@ -258,6 +269,23 @@ async fn exit_inner(app: &AppHandle) -> Result<(usize, usize), String> {
             }
         }
         crate::hotkey::sync_tray_toggle_item(app);
+    } else if action == "freeze" {
+        // 冻结档还原：先注销模式集合（无论窗口在不在，模式作用域整体归还），
+        // 再对「已不在手动集合且窗口仍在」的成员解冻。手动冻结集合的成员不
+        // 解冻——模式的临时冻结与用户的显式冻结正交，退出只归还模式自己冻结
+        // 的那部分（模式期间被卸载的跳过）
+        for id in &snapshot {
+            crate::window::factory::unregister_focus_frozen(id);
+            match state.registry.get(id) {
+                Some(window) => {
+                    if !crate::window::factory::is_skin_frozen(id) {
+                        let _ = window.eval(crate::window::factory::UNFREEZE_FRAME_JS);
+                        restored += 1;
+                    }
+                }
+                None => skipped += 1,
+            }
+        }
     } else {
         let _a = state.lifecycle_lock.lock().await;
         let _b = state.install_lock.lock().await;

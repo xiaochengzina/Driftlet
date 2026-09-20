@@ -170,13 +170,25 @@ class App {
       const active = p.active === true;
       this.updateFocusBeacon(active);
       const count = active ? (p.affected ?? 0) : (p.restored ?? 0);
+      // 动作档三分支（隐藏/冻结/卸载）——冻结档此前落入隐藏文案（审查 A-4）
+      const enteredKey = p.action === 'unload' ? 'focus.enteredUnload'
+        : p.action === 'freeze' ? 'focus.enteredFreeze' : 'focus.enteredHide';
+      const exitedKey = p.action === 'unload' ? 'focus.exitedUnload'
+        : p.action === 'freeze' ? 'focus.exitedFreeze' : 'focus.exitedHide';
       if (active) {
         if (count === 0) showToast(t('focus.enteredEmpty'), 'info');
         else if (p.trigger === 'fullscreen') showToast(t('focus.enteredAuto', { count }), 'info');
-        else showToast(t(p.action === 'unload' ? 'focus.enteredUnload' : 'focus.enteredHide', { count }), 'info');
+        else showToast(t(enteredKey, { count }), 'info');
       } else {
-        showToast(t(p.action === 'unload' ? 'focus.exitedUnload' : 'focus.exitedHide', { count }), 'success');
-        if ((p.skipped ?? 0) > 0) showToast(t('focus.exitedSkipped', { count: p.skipped }), 'info');
+        // toast 是单例（新提示替换旧提示）——成功提示与 skipped 提示必须
+        // 合并成一条，否则后者会把主结果顶掉（审查 A-6）
+        const skipped = p.skipped ?? 0;
+        showToast(
+          skipped > 0
+            ? t(exitedKey, { count }) + ' · ' + t('focus.exitedSkipped', { count: skipped })
+            : t(exitedKey, { count }),
+          'success',
+        );
       }
       this.focusPanel?.refreshState();
     });

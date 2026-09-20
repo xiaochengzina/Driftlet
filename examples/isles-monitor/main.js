@@ -295,4 +295,6 @@
   buildRings();
   applyStatic();
   reconcileRingState().then(() => { buildHeat(); start(); syncMenu(); });
+  // 长跑自刷新（§3.7）：读数无状态，24h 一刷回基线
+  Isles.selfRefresh(24 * 3600 * 1000);
 })();

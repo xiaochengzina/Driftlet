@@ -62,6 +62,10 @@ fn build_menu(app: &AppHandle, lang: &str) -> tauri::Result<Menu<tauri::Wry>> {
         .id("reload_all")
         .build(app)?;
 
+    let unload_all = MenuItemBuilder::new(tr(lang, Key::TrayUnloadAll))
+        .id("unload_all")
+        .build(app)?;
+
     // 勾选 = 专注模式激活（原「隐藏已加载的皮肤」升级为专注模式——方案
     // §3 定案）。句柄 stash 进 AppState，勾选态由 focus::emit_changed 与
     // sync_tray_toggle_item 漏斗按真实模式状态同步。
@@ -73,6 +77,12 @@ fn build_menu(app: &AppHandle, lang: &str) -> tauri::Result<Menu<tauri::Wry>> {
         .toggle_item
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some(toggle_skins.clone());
+
+    // 「皮肤冻结」子菜单：每个已加载皮肤一个勾选项（勾选 = 该皮肤定格显示
+    // ——演示层冻结：画面定格但照常显示，CPU 大降；运行时状态不持久化），
+    // 与「皮肤显隐」子菜单同构、同按显示名排序；句柄 stash 进
+    // AppState.skin_frz_items 供勾选同步/加载集比对。
+    let freeze_submenu = build_freeze_submenu(app, lang)?;
 
     let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
 
@@ -93,8 +103,10 @@ fn build_menu(app: &AppHandle, lang: &str) -> tauri::Result<Menu<tauri::Wry>> {
     MenuBuilder::new(app)
         .item(&show_manager)
         .item(&reload_all)
+        .item(&unload_all)
         .item(&toggle_skins)
         .item(&skins_submenu)
+        .item(&freeze_submenu)
         .item(&layouts_submenu)
         .item(&separator)
         .item(&quit)
@@ -122,6 +134,57 @@ fn build_layouts_submenu(
         let item = MenuItemBuilder::new(l.name)
             .id(format!("layout:{}", l.id))
             .build(app)?;
+        builder = builder.item(&item);
+    }
+    builder.build()
+}
+
+/// 构建「皮肤冻结」子菜单：与「皮肤显隐」同构（同加载集、同排序、同
+/// 空集占位），勾选 = 该皮肤在手动冻结集合中（factory::is_skin_frozen）。
+/// 句柄 stash 进 AppState.skin_frz_items 供勾选同步/加载集比对。
+fn build_freeze_submenu(
+    app: &AppHandle,
+    lang: &str,
+) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
+    let state = app.state::<crate::AppState>();
+    let loaded: std::collections::HashSet<String> =
+        state.registry.loaded_ids().into_iter().collect();
+
+    let mut builder = SubmenuBuilder::new(app, tr(lang, Key::TrayFreezeSkins));
+    let mut frz_items = state
+        .skin_frz_items
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    frz_items.clear();
+
+    if loaded.is_empty() {
+        let empty = MenuItemBuilder::new(tr(lang, Key::TraySkinsEmpty))
+            .enabled(false)
+            .build(app)?;
+        return builder.item(&empty).build();
+    }
+
+    let mut named: Vec<(String, String)> =
+        crate::skin::loader::scan_skins_directory(&state.skins_dir)
+            .into_iter()
+            .filter(|s| loaded.contains(&s.id))
+            .map(|s| (s.id, s.manifest.display_name(lang)))
+            .collect();
+    named.sort_by_key(|a| a.1.to_lowercase());
+    // 扫描不到但已加载的僵尸窗口：id 兜底名称（同显隐子菜单口径）
+    for id in &loaded {
+        if !named.iter().any(|(nid, _)| nid == id) {
+            named.push((id.clone(), id.clone()));
+        }
+    }
+
+    for (id, name) in named {
+        let frozen = crate::window::factory::is_skin_frozen(&id);
+        let item = CheckMenuItemBuilder::new(name)
+            .id(format!("skinfrz:{}", id))
+            .checked(frozen)
+            .build(app)?;
+        frz_items.insert(id, item.clone());
         builder = builder.item(&item);
     }
     builder.build()
@@ -228,6 +291,17 @@ pub fn create_tray(app: &AppHandle) -> Result<(), String> {
                     // 托盘「专注模式」勾选 = 专注模式切换（与全局热键同一路径）
                     crate::focus::toggle(app);
                 }
+                "unload_all" => {
+                    // 托盘「卸载所有皮肤」= 一键整批卸载。收口到 commands 的唯一
+                    // 实现（unload_skins_impl：锁内快照 + 并发卸载）——与管理器
+                    // unload_skins 同一条路径（审查 B-1/A-8）。spawn 异步不卡
+                    // 事件循环；逐条失败已由 batch_outcome 记日志。
+                    let app2 = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let out = crate::commands::unload_skins_impl(app2, None).await;
+                        log::info!("unload-all via tray: {} ok, {} failed", out.ok, out.failed);
+                    });
+                }
                 "quit" => {
                     graceful_exit(app);
                 }
@@ -237,6 +311,12 @@ pub fn create_tray(app: &AppHandle) -> Result<(), String> {
                     // 漏斗按真实窗口状态回写）
                     if let Some(skin_id) = other.strip_prefix("skinvis:") {
                         crate::hotkey::toggle_one_skin(app, skin_id);
+                    } else if let Some(skin_id) = other.strip_prefix("skinfrz:") {
+                        // 「皮肤冻结」子菜单项：skinfrz:<skin_id> → 切换该皮肤冻结
+                        //（勾选态由 sync_tray_toggle_item 漏斗按冻结集合回写）
+                        let frozen = !crate::window::factory::is_skin_frozen(skin_id);
+                        crate::window::factory::set_skin_frozen(app, skin_id, frozen);
+                        crate::hotkey::sync_tray_toggle_item(app);
                     } else if let Some(layout_id) = other.strip_prefix("layout:") {
                         // 「布局方案」子菜单项：layout:<layout_id> → 应用该方案
                         let app2 = app.clone();

@@ -36,7 +36,7 @@
 
 - **Tech stack**: Tauri v2 (Rust backend) + WebView2 (system runtime, not bundled) + Vite + vanilla-JS frontend (**deliberately no frontend framework** — the manager is a single-page utility UI; a framework's runtime cost and build complexity don't pay off. Shared widgets live in `src/js/dom.js` — don't create a third copy).
 - **License**: GPL v3; free and open-source, resale forbidden (the ten-clause user agreement ships on the installer license page / About panel).
-- **Current version**: 1.2.7. **Version numbers agree in four places** (hard rule): `package.json` / `package-lock.json` (two spots) / `src-tauri/Cargo.toml` / `src-tauri/tauri.conf.json`, plus the finalized CHANGELOG section heading (dev-repo only — the public repo's change record lives on the Releases page: the version's section lifted at release time + an English translation written then); the public repo's Release workflow has a version-gate script.
+- **Current version**: 1.2.8. **Version numbers agree in four places** (hard rule): `package.json` / `package-lock.json` (two spots) / `src-tauri/Cargo.toml` / `src-tauri/tauri.conf.json`, plus the finalized CHANGELOG section heading (dev-repo only — the public repo's change record lives on the Releases page: the version's section lifted at release time + an English translation written then); the public repo's Release workflow has a version-gate script.
 - **Data layout = portable mode**: everything lives next to the install directory — skins `<install dir>\skins\`, global config `<install dir>\config\config.json`, update downloads `<install dir>\update\`, bundled skin resources `<install dir>\bundled-skins\`; when the install dir is not writable (e.g. Program Files) everything falls back to `%APPDATA%\com.driftlet.app\` (legacy %APPDATA% configs migrate on first launch). WebView2 user data lives in `%LOCALAPPDATA%\com.driftlet.app\`.
 - **Two-repo split**: the dev repo (this one) keeps everything; the public repo (xiaochengzina/Driftlet) syncs by an exclusion list (`docs/` is whitelist-based: only the skin development guide, critical mechanisms, and this overview — in their dual versions — cross over; design spec / real-machine checklist / release process / proposals / known issues stay internal). Process: `docs/公开发布流程.md` (dev-repo only).
 
@@ -69,7 +69,7 @@
 | `app.js` | Main entry: startup sequence, nav rail/sidebar skeleton, routing (skin library / editor / panels) |
 | `api.js` | Tauri IPC wrapper (thin invoke layer + event listen helpers) |
 | `dom.js` | Shared DOM widgets: `esc`/`escAttr` (HTML escaping), `confirmDialog` (Esc/mask close, initial focus on Cancel, danger red vs primary blue), `bindEsc`, `closeOnMaskClick`, `bindHotkeyCapture`, `dispName` |
-| `i18n.js` | UI language zh-CN/en: flat dotted-key dictionaries (372 keys per language, strictly symmetric), `t(key, params)` placeholder substitution (**no escaping** — callers `esc()` first in HTML contexts), `initI18n` reads the backend at startup, `applyLang` persists and repaints |
+| `i18n.js` | UI language zh-CN/en: flat dotted-key dictionaries (393 keys per language, strictly symmetric), `t(key, params)` placeholder substitution (**no escaping** — callers `esc()` first in HTML contexts), `initI18n` reads the backend at startup, `applyLang` persists and repaints |
 | `skin-list.js` | Skin library list (group folding, three badge states hidden/loaded/unloaded, previews, placeholder icons) |
 | `skin-editor.js` | Skin editor: "Window" tab + "Skin Settings" tab (23 control types rendered by `renderCustomSettings`/`bindCustomSettings`) + actions area; all real-time sync listeners converge here |
 | `layouts.js` | Layout-preset panel (save/apply/overwrite/rename/delete; overwrite has a confirm dialog) |
@@ -82,19 +82,19 @@
 | `toast.js` | Global singleton toast (a new one replaces the old, fades out upward — don't appendChild your own) |
 | `log.js` | Log-window page (listen before pull, seq-based incremental merge, per-skin filtering) |
 
-**i18n discipline**: all UI copy goes through the `t()` dictionaries (same keys in both languages); skin schema copy (label/description/group/options) is author-provided and bypasses this module. **Key counts must stay symmetric** (currently 372 = 372).
+**i18n discipline**: all UI copy goes through the `t()` dictionaries (same keys in both languages); skin schema copy (label/description/group/options) is author-provided and bypasses this module. **Key counts must stay symmetric** (currently 393 = 393).
 
 **Theming**: CSS variables hang on `:root` (light is the default) and `:root[data-theme="dark"]`; theme option buttons carry their own `data-theme` attribute for JS. The manager's first-frame theme is guaranteed by creation-time baking (`index.html?theme=…`), `theme-boot.js` landing it synchronously before first paint, and a matching window/WebView2 background — no light flash on dark-theme reopen (details in critical-mechanisms).
 
 ## 4. Backend architecture (src-tauri/src/)
 
-**Module tree (16)**:
+**Module tree (25)**:
 
 | Module | Responsibility |
 |---|---|
 | `lib.rs` | Startup sequence, AppState, the 5-second maintenance timer, tray assembly, manager-window lifecycle (destroy-on-close / rebuild), cold-start args |
 | `commands.rs` | Manager IPC commands (uniform first-line `require_manager`) + the `set_skin_*_impl` window-property convergence point + a large unit-test suite |
-| `policy.rs` | **Command policy table**: 130 commands registered across eight gate tiers + three completeness tests (below) |
+| `policy.rs` | **Command policy table**: 132 commands registered across eight gate tiers + three completeness tests (below) |
 | `window/factory.rs` | Skin-window creation, the frameless subclass (`skin_subclass_proc`), HWND registries for drag/resize/snap/click-through |
 | `window/registry.rs` | Loaded-skin registry (`RwLock<HashMap<id, WebviewWindow>>`) |
 | `window/snap.rs` | Edge snapping (in-place RECT rewrite in WM_MOVING; threshold/candidates/raw-trajectory) |
@@ -106,7 +106,7 @@
 | `skin/package.rs` | .dskin validation & staging install, safety limits, copy_dir_recursive protections |
 | `skin/protocol.rs` | The skin:// protocol handler + the injected bridge script (`inject_bridge`) |
 | `skin_api/` | Skin-callable command families: mod (bus / http_request / open_external / broadcast / window config), fs, registry, shell, status, system, gpu, volume, media, notify, audio, power, pdh |
-| `tray.rs` | Tray menu (visibility submenu / layouts submenu / Focus Mode check / reload-all / quit), graceful_exit |
+| `tray.rs` | Tray menu (visibility submenu / freeze submenu / layouts submenu / Focus Mode check / refresh-all / unload-all / quit), graceful_exit |
 | `hotkey.rs` | Global hotkey (Focus Mode toggle) + per-skin visibility hotkeys (persistent registry) + the visibility-change funnel sync_tray_toggle_item |
 | `focus.rs` | Focus Mode state machine and fullscreen detection |
 | `update.rs` | Update check, multi-channel racing segmented download, hash verification, install handoff |
@@ -116,12 +116,13 @@
 | `hotreload.rs` | Skin hot-reload watcher (debug builds only) |
 | `elevation.rs` | Elevated-launch notice (no auto-demotion) |
 | `i18n.rs` | Backend copy dictionaries (errors/tray/dialogs, zh/en) and language normalization |
+| `webview2.rs` | WebView2 runtime floor detection (native startup prompt routing to an update; data source for the yellow title-bar badge) |
 
 **Key AppState fields** (`lib.rs`): `registry` (skin windows), `config: Mutex<AppConfig>`, `config_dir`/`skins_dir`, `exiting`/`tray_ok: AtomicBool`, `pinner`, `main_thread_id` (Win32 subclassing must run on the window-owning thread), `pending_package` (double-clicked .dskin awaiting the frontend's idempotent pull), `pending_open_config` (skin-menu "Open config" stashed while the manager is destroyed), `hotkey_error` (registration failure awaiting a toast), `language` mirror, `toggle_item`/`skin_vis_items` (tray check-item handles), and the three locks.
 
 **Lock model & ordering** (do not regress): `lifecycle_lock` (tokio; serializes load/unload/reload/reset and the skin_api lifecycle commands — "check-exists → register" is not atomic) → `install_lock` (tokio; serializes package install/uninstall, backup import/export, reload-all) → `settings_lock` (std; the two writers of settings.json vs directory replacement). Guards must be Send to cross .await; no reverse paths, no ABBA. **Intra-batch concurrency**: `run_skins_concurrent` (op-parameterized Load/Unload/Reload) turns "a string of awaits inside the lock" into "one concurrent batch inside the lock" (shared by startup auto-load, focus-mode enter/exit, layout apply, backup import, reload-all, and the manager's group batch) — multiple skins appear together instead of one-by-one; concurrency exists only within the batch and two batches still never interleave. Also: **never hold a lock guard across a call that re-takes the same lock** (std Mutex is non-reentrant — holding the config guard while calling rebuild_tray_menu once deadlocked); **all Mutex poisoning is recovered** via `.lock().unwrap_or_else(|e| e.into_inner())` (service continues after a panic on a locked path).
 
-**Command registration & the policy table (policy.rs — the single source of truth for the whole attack surface)**: all **130** IPC commands register a gate tier in `COMMAND_POLICIES` — eight tiers: **ManagerOnly (68)** / LogWindow (2) / Perm (38) / AnyPerm (open_external only, 1) / ControlTarget (7) / CallerSkin (8) / SkinLabel (4) / Ungated (2). The table doesn't change runtime behavior (the gates live in each command body); its value is three completeness tests: `policies_complete_and_marked` (table ↔ the lib.rs generate_handler! list are the same set in both directions, and each command body contains the gate-marker text of its registered tier), `perm_const_names_resolve` (permission const names anchor back to the real constants), and `gate_distribution_snapshot` (per-tier counts pinned). **New-command discipline: gate on the first line of the body + one row in the table, or cargo test goes red**; a new command module must register in `policy::tests::module_source`.
+**Command registration & the policy table (policy.rs — the single source of truth for the whole attack surface)**: all **132** IPC commands register a gate tier in `COMMAND_POLICIES` — eight tiers: **ManagerOnly (70)** / LogWindow (2) / Perm (38) / AnyPerm (open_external only, 1) / ControlTarget (7) / CallerSkin (8) / SkinLabel (4) / Ungated (2). The table doesn't change runtime behavior (the gates live in each command body); its value is three completeness tests: `policies_complete_and_marked` (table ↔ the lib.rs generate_handler! list are the same set in both directions, and each command body contains the gate-marker text of its registered tier), `perm_const_names_resolve` (permission const names anchor back to the real constants), and `gate_distribution_snapshot` (per-tier counts pinned). **New-command discipline: gate on the first line of the body + one row in the table, or cargo test goes red**; a new command module must register in `policy::tests::module_source`.
 
 **Vendored patches** (`src-tauri/vendor/`, pointed to by `[patch.crates-io]`; preserve across dependency upgrades, never overwrite): ① `tauri-runtime-wry` — the `Destroyed` patch for dead window handles (killing a process never posts WM_DESTROY), marked NOTE(driftlet); ② `tray-icon` — the 0.24 garbage-mask HICON fix + the quiet `NIM_DELETE` variant on the `TaskbarCreated` path (after an explorer restart the old icon is already dead, so deletion inevitably fails — don't error). Plus the comctl32 v6 manifest scheme in `build.rs` (the cargo-test exe once crashed at startup with `0xc0000139` due to the embedded manifest — the fix must not be taken apart).
 
@@ -254,7 +255,7 @@ Skin windows appear/leave with a fade (in: 180 ms / out: 150 ms, both ease-out) 
 
 `__DESK_PP__.invoke` forwards straight to `__TAURI_INTERNALS__.invoke` — any command registered in invoke_handler is callable by skins. Therefore **sensitive commands must carry their own permission checks**, and identity is judged purely by window label:
 
-- `require_manager` — manager commands (64): calls from skin windows always fail with "该命令仅允许管理器窗口调用" ("this command may only be called by the manager window");
+- `require_manager` — manager commands (70): calls from skin windows always fail with "该命令仅允许管理器窗口调用" ("this command may only be called by the manager window");
 - `require_perm(PERM_X)` — the skin must declare the permission in skin.json (the manifest is re-scanned on every call, so edits take effect immediately);
 - `caller_skin` — identity for the permission-free baseline (sandboxed operations: own-folder files / own-schema settings / logging / broadcast);
 - SkinLabel — harmless self-targeted commands (identity reverse-looked-up from the label: show_skin_context_menu / skin_set_menu_items / open_skin_devtools / skin_console_log);
@@ -332,7 +333,7 @@ One-click export/import of all config + skins from the Settings page (a single z
 
 ### 12.1 The tray (tray.rs)
 
-Menu = Show manager / Reload all / **the Focus Mode check** / the Skin Visibility submenu (one checkable row per loaded skin, click toggles) / the Layouts submenu (click applies) / Quit. The visibility submenu is maintained in two layers: the menu rebuilds only when the load set changes; pure visibility flips just set_checked by real visibility (hammering the hotkey doesn't jitter the menu). **All visibility changes funnel through `hotkey::sync_tray_toggle_item`** (the global hotkey / tray checks / Alt+F4 degraded-hiding / editor buttons / load/reload wrap-ups all pass through) — which also emits `skins-visibility-changed` to the manager, so the "Hidden" 「已隐藏」 badge reflects the real window state, not hotkey bookkeeping. Tray icons are per-size PNGs (§7.10).
+Menu = Show manager / Refresh all / Unload all / **the Focus Mode check** / the Skin Visibility submenu (one checkable row per loaded skin, click toggles) / the Freeze Skins submenu (one checkable row per loaded skin, checked = static frame) / the Layouts submenu (click applies) / Quit. The visibility submenu is maintained in two layers: the menu rebuilds only when the load set changes; pure visibility flips just set_checked by real visibility (hammering the hotkey doesn't jitter the menu). **All visibility changes funnel through `hotkey::sync_tray_toggle_item`** (the global hotkey / tray checks / Alt+F4 degraded-hiding / editor buttons / load/reload wrap-ups all pass through) — which also emits `skins-visibility-changed` to the manager, so the "Hidden" 「已隐藏」 badge reflects the real window state, not hotkey bookkeeping. Tray icons are per-size PNGs (§7.10).
 
 ### 12.2 Hotkeys (hotkey.rs)
 
@@ -367,7 +368,7 @@ The manager renderer's ~80 MB is the biggest resident block besides skins; the s
 
 ## 13. Testing, real-machine, and release
 
-- **Full backend tests**: `cargo test --manifest-path src-tauri/Cargo.toml` (mandatory after changes; currently 165 items — the policy table's three completeness tests, the window-broadcast completeness scan, snapping regressions, package safety, backup rollback, update verification, …; hardware probes are ignored and run manually).
+- **Full backend tests**: `cargo test --manifest-path src-tauri/Cargo.toml` (mandatory after changes; currently 166 items — the policy table's three completeness tests, the window-broadcast completeness scan, snapping regressions, package safety, backup rollback, update verification, …; hardware probes are ignored and run manually).
 - **Frontend build**: `npx vite build` (multi-page: index + log).
 - **The real-machine test checklist** (`docs/实机测试清单.md`, dev-repo only): **before every formal release the maintainer personally walks the whole list with the release-candidate installer** (new/changed features must add "steps + expectation" entries; ⭑ marks historical-incident regression points that every version must pass). No pass, no release.
 - **The public release process** (`docs/公开发布流程.md`, dev-repo only): finalize the release commit in the dev repo → sync to the public repo per the exclusion list (docs/ is whitelist-based) → verify → push → the Release workflow (version gate → frontend build → cargo test → NSIS packaging → SignPath signing (two conditions: public repo + vars.SIGNPATH_ENABLED; unsigned degrades to a plain CI build) → the signed package's SHA-256 written into the run summary) → create the GitHub Release (notes carry the SHA256 line + the signing statement — the in-app updater downloads and verifies exactly that file). Two artifacts ship: the standard installer + an offline variant (a `tauri.offline.conf.json` override embeds the full WebView2 runtime, +~205 MB (210 MB measured), for machines with no network; the update channel only ever uses the standard one). Build the offline variant locally with `npm run build:offline` (orchestrated by tools/build-offline.mjs: preserve any existing standard build → build → rename to the <-offline> suffix → restore — the bundler always writes the standard name first, and "produce-then-rename" would clobber a previously built standard package (learned in the field); the naming rule's single source is tools/rename-offline-installer.mjs, shared with CI). The README dual versions carry the Code signing policy section; `PRIVACY.md` is the bilingual privacy policy (honestly covering the update check's four kinds of network activity + the third-party skin trust boundary).

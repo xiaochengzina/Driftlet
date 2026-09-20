@@ -91,6 +91,9 @@ pub struct AppState {
     /// can sync its checked state. Replaced whenever the tray menu is
     /// rebuilt (language switch).
     pub toggle_item: Mutex<Option<tauri::menu::CheckMenuItem<tauri::Wry>>>,
+    /// 托盘「皮肤冻结」子菜单每皮肤勾选项句柄（id → CheckMenuItem）。
+    pub skin_frz_items:
+        Mutex<std::collections::HashMap<String, tauri::menu::CheckMenuItem<tauri::Wry>>>,
     /// 托盘「皮肤显隐」子菜单的每皮肤勾选项（skin_id → CheckMenuItem）：
     /// 加载集（键集合）与 registry.loaded_ids 不一致时重建整个托盘菜单
     ///（顺便更新本表），一致时仅按真实可见性 set_checked。
@@ -320,6 +323,7 @@ pub fn run() {
                 settings_lock: Mutex::new(()),
                 language: Mutex::new(language),
                 toggle_item: Mutex::new(None),
+                skin_frz_items: Mutex::new(std::collections::HashMap::new()),
                 skin_vis_items: Mutex::new(std::collections::HashMap::new()),
                 hotkey_error: Mutex::new(None),
                 pending_open_config: Mutex::new(None),
@@ -474,6 +478,12 @@ pub fn run() {
                                         // factory only covers startup).
                                         factory::disable_default_context_menu(&window);
                                         factory::disable_browser_accelerator_keys(&window);
+                                        // 冻结集合成员的自愈：页面 reload / 皮肤自
+                                        // 刷新（isles selfRefresh）/ 漏拍的建窗冻结
+                                        // 都会丢注入态——注入脚本幂等，5s 重注兜齐
+                                        if factory::is_skin_render_frozen(skin_id) {
+                                            let _ = window.eval(factory::FREEZE_FRAME_JS);
+                                        }
                                     }
                                 }
                                 // 同 tick 顺带救回完全出屏的皮肤（拔屏/DPI 拓扑
@@ -547,6 +557,8 @@ pub fn run() {
             commands::set_update_check,
             commands::get_titlebar_warnings,
             commands::set_titlebar_warnings,
+            commands::set_pause_rendering_when_hidden,
+            commands::set_skin_frozen,
             commands::open_release_page,
             commands::open_repo_page,
             commands::get_user_agreement,
@@ -729,6 +741,8 @@ pub(crate) fn create_manager_window(app: &tauri::AppHandle) -> Option<tauri::Web
         tauri::WebviewUrl::App(format!("index.html?theme={}", theme).into()),
     )
     .background_color(tauri::webview::Color(bg_r, bg_g, bg_b, 255))
+    // 浏览器参数（全环境统一，纪律见 factory::WEBVIEW_BROWSER_ARGS 头注）
+    .additional_browser_args(factory::WEBVIEW_BROWSER_ARGS)
     .title("Driftlet")
     .inner_size(960.0, 640.0)
     .min_inner_size(640.0, 460.0)

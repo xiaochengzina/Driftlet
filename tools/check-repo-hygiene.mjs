@@ -53,6 +53,18 @@ console.log("[2/5] i18n 中英键对等");
     const s = starts[i].index + starts[i][0].length;
     const e = i + 1 < starts.length ? starts[i + 1].index : src.indexOf("\n};", s);
     const body = src.slice(s, e);
+    // 缩进纪律（审查 B-2）：键行必须恰为 4 空格缩进——此前 2 空格的键
+    // 会同时逃过下面的键集合核对（正则需要 ^    ），闸门静默漏检。这里
+    // 显式把畸形缩进报为失败。
+    const malformed = [
+      ...body.matchAll(/^(?! {4}')[ \t]*'([a-zA-Z0-9._-]+)':/gm),
+    ].map((m) => m[1]);
+    if (malformed.length) {
+      bad(
+        name + " 块存在非 4 空格缩进的键（会逃过键对等核对）：" +
+          JSON.stringify(malformed),
+      );
+    }
     blocks[name] = new Set([...body.matchAll(/^    '([a-zA-Z0-9._-]+)':/gm)].map((m) => m[1]));
   }
   const zh = blocks["zh-CN"], en = blocks["en"];

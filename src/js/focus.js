@@ -10,7 +10,7 @@
 import API from './api.js';
 import showToast from './toast.js';
 import { t } from './i18n.js';
-import { esc, escAttr, dispName, bindEsc, closeOnMaskClick, bindHotkeyCapture } from './dom.js';
+import { esc, escAttr, dispName, skinStatus, bindEsc, closeOnMaskClick, bindHotkeyCapture } from './dom.js';
 
 export default class FocusPanel {
   constructor() {
@@ -64,11 +64,15 @@ export default class FocusPanel {
     this.overlay?.remove();
 
     const s = this.state;
-    const actionLabel = s.action === 'unload' ? t('focus.actionUnload') : t('focus.actionHide');
+    // 状态卡按**进入档**（entry_action）显示；偏好档（s.action）只驱动
+    // 下方选择器高亮——模式激活中改偏好档不会让卡片显示成与实际返还不符
+    // 的档（审查 A-11）
+    const effAction = s.entry_action || s.action;
+    const actionLabel = effAction === 'unload' ? t('focus.actionUnload') : (effAction === 'freeze' ? t('focus.actionFreeze') : t('focus.actionHide'));
     const rows = this.skins.length === 0
       ? `<div class="group-edit-empty">${t('list.empty')}</div>`
       : this.skins.map(skin => {
-          const statusClass = !skin.loaded ? 'unloaded' : skin.hidden ? 'hidden' : 'loaded';
+          const { cls: statusClass } = skinStatus(skin);
           const checked = s.exempt.includes(skin.id) ? ' checked' : '';
           return `
             <label class="group-edit-skin">
@@ -98,7 +102,7 @@ export default class FocusPanel {
             </span>
             <div class="focus-status-text">
               <span class="focus-state-line">${s.active ? t('focus.statusActive') : t('focus.statusInactive')}</span>
-              ${s.active ? `<span class="focus-state-sub">${esc(actionLabel)}${s.affected_count > 0 ? ` · ${t(s.action === 'unload' ? 'focus.cardUnloaded' : 'focus.cardHidden', { count: s.affected_count })}` : ''}</span>` : ''}
+              ${s.active ? `<span class="focus-state-sub">${esc(actionLabel)}${s.affected_count > 0 ? ` · ${t(effAction === 'unload' ? 'focus.cardUnloaded' : (effAction === 'freeze' ? 'focus.cardFrozen' : 'focus.cardHidden'), { count: s.affected_count })}` : ''}</span>` : ''}
             </div>
             <button class="confirm-btn primary" id="focus-toggle">${s.active ? t('focus.exit') : t('focus.enter')}</button>
           </div>
@@ -108,7 +112,8 @@ export default class FocusPanel {
               <div class="hint">${t('focus.actionHint')}</div>
             </div>
             <div class="theme-options">
-              <button class="theme-btn ${s.action !== 'unload' ? 'active' : ''}" data-action="hide">${t('focus.actionHide')}</button>
+              <button class="theme-btn ${s.action === 'hide' ? 'active' : ''}" data-action="hide">${t('focus.actionHide')}</button>
+              <button class="theme-btn ${s.action === 'freeze' ? 'active' : ''}" data-action="freeze">${t('focus.actionFreeze')}</button>
               <button class="theme-btn ${s.action === 'unload' ? 'active' : ''}" data-action="unload">${t('focus.actionUnload')}</button>
             </div>
           </div>
@@ -228,7 +233,4 @@ export default class FocusPanel {
     });
   }
 
-  showToast(msg, type) {
-    showToast(msg, type);
-  }
 }

@@ -233,6 +233,15 @@ pub fn write_file(
         return Err(tr(lang, Key::FileTooLarge).to_string());
     }
     let p = resolve_protected(base, rel, true, lang)?;
+    // 写目标不得是沙箱根自身（rel 为空 / "."）：下面 p.with_file_name 会把
+    // 临时文件生成到 base 的上一级（skins/ 根），越过沙箱边界（审查发现）。
+    // 读/列目录仍允许根（root_listing_via_empty_and_dot 语义不变）。
+    let canon_base = base
+        .canonicalize()
+        .map_err(|_| trf(lang, Key::InvalidPath, &[rel]))?;
+    if p == canon_base {
+        return Err(trf(lang, Key::InvalidPath, &[rel]));
+    }
     // resolve 只校验不建目录（先建后查会顺着沙箱内的符号链接把空目录建到
     // 沙箱外）；包含性校验通过后，缺失的父目录在这里建。
     if let Some(parent) = p.parent() {
@@ -347,6 +356,21 @@ mod tests {
         write_file(&base, "data/skin.json", "x", false, "zh-CN").unwrap();
         // ...but reading is fine
         assert_eq!(read_file(&base, "skin.json", false, "zh-CN").unwrap(), "{}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn write_target_must_not_be_sandbox_root() {
+        let base = temp_base("rootwrite");
+        // 写目标 = 沙箱根自身：tmp 会被 with_file_name 生成到 base 的上一级
+        //（沙箱外）——必须拒绝，且不得残留任何文件（审查 A-1 回归）
+        assert!(write_file(&base, "", "x", false, "zh-CN").is_err());
+        assert!(write_file(&base, ".", "x", false, "zh-CN").is_err());
+        let leaked = base.with_file_name(format!(
+            "{}.tmp",
+            base.file_name().unwrap().to_string_lossy()
+        ));
+        assert!(!leaked.exists(), "leaked tmp outside sandbox: {:?}", leaked);
         let _ = std::fs::remove_dir_all(&base);
     }
 

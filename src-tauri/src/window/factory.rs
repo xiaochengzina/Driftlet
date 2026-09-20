@@ -978,6 +978,8 @@ pub fn create_skin_window(
     // 2. Create window via Tauri (hidden until setup is done)
     // Coordinates are logical pixels, matching the values stored in config.
     let window = WebviewWindowBuilder::new(app, &label, webview_url)
+        // 浏览器参数（全环境统一，纪律见 WEBVIEW_BROWSER_ARGS 头注）
+        .additional_browser_args(WEBVIEW_BROWSER_ARGS)
         // 窗口标题（任务管理器/Alt+Tab 可见性有限的无框工具窗）：取当前默认
         // 语言的解析名，单语言皮肤回退后的名字也能正确出现
         .title(skin.manifest.display_name(crate::i18n::DEFAULT_LANG))
@@ -1070,6 +1072,12 @@ pub fn create_skin_window(
     // 4. Show, then schedule one deferred cleanup (runs on the owner thread
     //    after tao's deferred apply_diff).
     let _ = window.show();
+    // 冻结集合中的皮肤新加载：落地即定格（页面注入幂等——页面加载完
+    // 才能 eval，漏拍的由 5s 维护环的冻结复查兜齐）
+    #[cfg(target_os = "windows")]
+    if is_skin_render_frozen(&skin.id) {
+        let _ = window.eval(FREEZE_FRAME_JS);
+    }
     #[cfg(target_os = "windows")]
     force_clean_skin_window(&window);
 
@@ -1562,6 +1570,20 @@ pub fn hide_skin_window_fade(app: &AppHandle, skin_id: &str) {
         if let Some(w) = handle.get_webview_window(&label) {
             if let Err(e) = w.hide() {
                 log::warn!("fade-out hide landing failed for '{}': {}", label, e);
+            } else {
+                // 隐藏落地：渲染节流（后台标签页语义；show 时设回）。
+                // 设置页「隐藏时暂停渲染」总开关（默认开）——关闭则照常渲染
+                let pause = {
+                    let state = handle.state::<crate::AppState>();
+                    let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
+                    cfg.pause_rendering_when_hidden
+                };
+                // 二次守卫：只有窗口确实已不在可见态才设 false——代际校验与本行
+                // 之间若插进 show，会把可见窗口留在 SetIsVisible(false)（画面消失）。
+                // 可见窗口绝不留 false 是配对纪律的硬约束（审查 A-10 加固）。
+                if pause && !w.is_visible().unwrap_or(true) {
+                    set_webview_visible_hint(&w, false);
+                }
             }
         }
         crate::hotkey::sync_tray_toggle_item(&handle);
@@ -1577,6 +1599,13 @@ pub fn show_skin_window_fade(app: &AppHandle, skin_id: &str) {
     let Some(window) = app.get_webview_window(&label) else {
         return;
     };
+    // 再现前先把渲染节流设回可见（隐藏时设过 false——可见窗口绝不留 false）
+    set_webview_visible_hint(&window, true);
+    // 冻结集合中的皮肤：show 出来立刻重新定格（页面注入幂等；上一行的
+    // true 归位是隐藏节流的配对纪律，与演示层冻结互不干扰）
+    if is_skin_render_frozen(skin_id) {
+        let _ = window.eval(FREEZE_FRAME_JS);
+    }
     let _ = window.show();
     let target = effective_opacity(app, skin_id);
     let _ = window.eval(fade_in_js(target));
@@ -1730,6 +1759,8 @@ pub const SKIN_MENU_LOCK: u32 = 11;
 pub const SKIN_MENU_CLICK_THROUGH: u32 = 12;
 pub const SKIN_MENU_RESIZABLE: u32 = 13;
 pub const SKIN_MENU_EDGE_SNAP: u32 = 14;
+/// 冻结/解冻当前皮肤（勾选态 = 手动冻结集合；运行时动作，不持久化）
+pub const SKIN_MENU_FREEZE: u32 = 15;
 /// 自定义菜单项（皮肤经 skin_set_menu_items 运行时注册）：菜单 id =
 /// SKIN_MENU_CUSTOM_BASE + 项序号，最多 SKIN_MENU_CUSTOM_MAX 条
 pub const SKIN_MENU_CUSTOM_BASE: u32 = 100;
@@ -1743,6 +1774,8 @@ pub struct SkinQuickState {
     pub click_through: bool,
     pub resizable: bool,
     pub edge_snap: bool,
+    /// 手动冻结集合成员（勾选态 = 已冻结）
+    pub frozen: bool,
 }
 
 /// 皮肤自定义右键菜单项（运行时注册，与 manifest 无关——皮肤可随状态改
@@ -1784,6 +1817,149 @@ pub fn clear_skin_menu_items(skin_id: &str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(skin_id);
+}
+
+/// WebView2 浏览器参数（管理器 / 日志窗 / 皮肤窗全环境统一）。**两条纪律**
+///（wry 源码与官方文档双重背书，勿破坏）：
+/// ① **wry 的 additional_browser_args 是整体替换默认串**——默认禁用的
+///    msWebOOUI / msPdfOOUI / msSmartScreenProtection 必须自带保留，丢了
+///    它们会被重新启用（内存与后台活动上升）。
+/// ② **同一环境（共享数据目录）内所有窗口的参数必须一致**——参数不同
+///    的 WebView 必须拆独立数据目录 = 多一套 browser 进程树，省内存变
+///    费内存。改这串参数必须三处建窗同步改（皮肤窗 / 管理器 / 日志窗）。
+///
+/// 参数内容：wry 默认三项 + Edge 附加服务禁用（autofill / 购物 / 钱包——
+/// 皮肤与管理器均不使用）+ 磁盘缓存上限 64MB（网页资源缓存不再无界涨；
+/// 优化依据与测量见 docs/皮肤开发指南.md 性能节）。
+#[cfg(target_os = "windows")]
+pub(crate) const WEBVIEW_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeAutofill,msEdgeShopping,msEdgeWallet --disk-cache-size=67108864";
+
+/// 渲染节流可见性提示（ICoreWebView2Controller.SetIsVisible）：告诉
+/// WebView2「用户现在看不到这块内容」，页面随即按浏览器后台标签页节流——
+/// rAF 停发、CSS 动画暂停、定时器降频，visibilityState 转 "hidden" 并触发
+/// visibilitychange（皮肤写好的防御性监听——如时钟停 rAF——自动生效）。
+/// 这是隐藏皮肤 CPU 开销的唯一有效闸：wry 只在建窗时设 true、隐藏时从不
+/// 设 false（隐藏皮肤此前一直全速渲染）。**配对纪律（勿回归）**：隐藏落地
+/// 后设 false、再现（show）前设回 true，可见窗口绝不可留在 false。
+/// best-effort：失败仅记日志，绝不阻断显隐。
+#[cfg(target_os = "windows")]
+pub fn set_webview_visible_hint(window: &tauri::WebviewWindow, visible: bool) {
+    let label = window.label().to_string();
+    let _ = window.with_webview(move |webview| unsafe {
+        let r = webview.controller().SetIsVisible(visible);
+        if let Err(e) = r {
+            log::warn!("SetIsVisible({}) failed for '{}': {}", visible, label, e);
+        }
+    });
+}
+#[cfg(not(target_os = "windows"))]
+pub fn set_webview_visible_hint(_window: &tauri::WebviewWindow, _visible: bool) {}
+
+/// 逐皮肤冻结集合（**运行时，不持久化**——重启即全部解冻，崩溃安全）。
+/// 冻结某皮肤 = 页面内演示层冻结（FREEZE_FRAME_JS，画面定格但照常显示）；
+/// 解冻 = UNFREEZE_FRAME_JS。与显隐节流正交：已隐藏皮肤的 hint 纪律不受
+/// 影响，集合只承诺「它下一次 show 出来时该定格」；隐藏优先级恒高于冻结
+///（管理器状态徽标口径：未加载 → 已隐藏 → 已冻结 → 运行中）。
+static FROZEN_SKINS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+/// 某皮肤是否处于**手动**冻结集合——管理器状态徽标与托盘勾选的口径
+///（专注模式的临时冻结不算「用户显式冻结」；隐藏优先级仍高于冻结）。
+pub fn is_skin_frozen(skin_id: &str) -> bool {
+    FROZEN_SKINS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(skin_id)
+}
+
+/// 专注模式临时冻结集合（模式作用域，退出即整体归还；与手动集合正交）。
+/// show 漏斗 / 建窗路径 / 5s 自愈读的是两者并集（is_skin_render_frozen）——
+/// 模式冻结的皮肤被隐藏再唤回、或页面 reload / 自刷新丢注入态时同样重注
+///（审查 A-3：此前只认手动集合，模式冻结会被 show/reload 静默洗掉）。
+static FOCUS_FROZEN_SKINS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<String>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+/// 立即生效的冻结判定（手动 ∪ 专注模式）——建窗/show/5s 自愈的唯一判据。
+pub fn is_skin_render_frozen(skin_id: &str) -> bool {
+    is_skin_frozen(skin_id)
+        || FOCUS_FROZEN_SKINS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(skin_id)
+}
+
+/// 登记专注模式冻结成员（进入时逐 id 调用；幂等）。
+pub fn register_focus_frozen(skin_id: &str) {
+    FOCUS_FROZEN_SKINS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(skin_id.to_string());
+}
+
+/// 注销专注模式冻结成员（退出时逐 id 调用；幂等）。
+pub fn unregister_focus_frozen(skin_id: &str) {
+    FOCUS_FROZEN_SKINS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(skin_id);
+}
+
+/// 皮肤被删除时的冻结簿记清理（手动集合 + 模式集合都清）——避免同 id
+/// 重装后「落地即冻结」的幽灵状态（审查 A-13）。
+pub fn forget_skin_frozen(skin_id: &str) {
+    FROZEN_SKINS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(skin_id);
+    FOCUS_FROZEN_SKINS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(skin_id);
+}
+
+/// 演示层冻结脚本（页面注入，幂等）：rAF 改道 1fps、CSS 动画定格
+/// （`animation-play-state: paused`）、setTimeout/setInterval 下限夹到
+/// ≥1s——**全部改道都保留原回调链**（循环不死、恢复即回原速，不用重载）。
+/// rAF 改道后的 id 记入 __frozenRAF 并一并改道 cancelAnimationFrame（否则
+/// 皮肤 cancelAnimationFrame 取消 timeout id 失效、解冻后残留回调复活）；
+/// 标志位在全部改道完成后才置位，且 document.head 未就绪时直接返回——
+/// 保证幂等自愈（5s 重注）不会锁死半成品（审查 A-9/A-14）。
+/// **解冻绝不摘除在途的 rAF 定时器**——那一次 timeout 是回调链的下一环，
+/// 摘掉动画循环就永不复活（曾因此在编辑器点「取消冻结」后必须重新加载）。
+/// 解冻只还原函数引用并置 __frozenRAF=null；在途回调按守卫自行跳过簿记后
+/// 调 cb，循环随即经已还原的 rAF 回到原速。
+/// 定时器类动画（计时器圆环、部分 WebGL 框架的定时驱动）同样降速；
+/// 逻辑以 1s 粒度续跑（防抖存盘等到点照发，仅更慢）。**为什么不用
+/// SetIsVisible(false)**：那会让 web 内容整体不可见（微软文档原话
+/// "the web content will not be visible"）——窗口在而画面消失，等于
+/// 变相隐藏，不是定格。
+pub const FREEZE_FRAME_JS: &str = "(function(){if(window.__driftletFrozen)return;var head=document.head||document.documentElement;if(!head)return;var st=document.createElement('style');st.id='driftlet-freeze-style';st.textContent='*{animation-play-state:paused!important}';head.appendChild(st);window.__origRAF=window.requestAnimationFrame;window.__origCAF=window.cancelAnimationFrame;window.__origSTO=window.setTimeout;window.__origSIV=window.setInterval;window.__origCTO=window.clearTimeout;window.__frozenRAF={};window.requestAnimationFrame=function(cb){var id=window.__origSTO.call(window,function(){var m=window.__frozenRAF;if(m)delete m[id];cb(performance.now());},1000);window.__frozenRAF[id]=1;return id;};window.cancelAnimationFrame=function(id){if(window.__frozenRAF&&window.__frozenRAF[id]){delete window.__frozenRAF[id];try{window.__origCTO.call(window,id);}catch(e){}return;}if(window.__origCAF)window.__origCAF.call(window,id);};window.setTimeout=function(cb,ms){var r=[].slice.call(arguments,2);return window.__origSTO.apply(window,[cb,Math.max(ms||0,1000)].concat(r));};window.setInterval=function(cb,ms){var r=[].slice.call(arguments,2);return window.__origSIV.apply(window,[cb,Math.max(ms||0,1000)].concat(r));};window.__driftletFrozen=true;})();";
+
+/// 解冻脚本（幂等）。
+pub const UNFREEZE_FRAME_JS: &str = "(function(){if(!window.__driftletFrozen)return;window.__driftletFrozen=false;if(window.__origRAF)window.requestAnimationFrame=window.__origRAF;if(window.__origCAF)window.cancelAnimationFrame=window.__origCAF;if(window.__origSTO)window.setTimeout=window.__origSTO;if(window.__origSIV)window.setInterval=window.__origSIV;window.__origRAF=null;window.__origCAF=null;window.__origSTO=null;window.__origSIV=null;window.__origCTO=null;window.__frozenRAF=null;var st=document.getElementById('driftlet-freeze-style');if(st)st.remove();})();";
+
+/// 冻结/解冻单个皮肤：写集合 + 对该窗 eval 注入/还原。窗口当前未加载时
+/// 只记集合——下次加载由建窗路径按集合补冻（见 create_skin_window 冻结步）。
+/// 调用方负责随后过 sync_tray_toggle_item 同步托盘勾选/管理器徽标。
+pub fn set_skin_frozen(app: &AppHandle, skin_id: &str, frozen: bool) {
+    {
+        let mut set = FROZEN_SKINS.lock().unwrap_or_else(|e| e.into_inner());
+        if frozen {
+            set.insert(skin_id.to_string());
+        } else {
+            set.remove(skin_id);
+        }
+    }
+    let js = if frozen {
+        FREEZE_FRAME_JS
+    } else {
+        UNFREEZE_FRAME_JS
+    };
+    if let Some(window) = app.get_webview_window(&skin_window_label(skin_id)) {
+        let _ = window.eval(js);
+    }
+    log::info!("skin '{}' frozen = {}", skin_id, frozen);
 }
 
 /// Disable WebView2's default browser context menu on a skin window —
@@ -1929,6 +2105,16 @@ pub fn track_skin_popup_menu(
         let click_through = HSTRING::from(tr(lang, Key::MenuClickThrough));
         let resizable = HSTRING::from(tr(lang, Key::MenuResizable));
         let edge_snap = HSTRING::from(tr(lang, Key::MenuEdgeSnap));
+        // 冻结项是动词式单项（标签随态翻转）——勾选式留给配置型开关，
+        // 运行时动作用动词，右键菜单里「取消冻结」即解冻
+        let freeze_label = HSTRING::from(tr(
+            lang,
+            if quick.frozen {
+                Key::MenuUnfreeze
+            } else {
+                Key::MenuFreeze
+            },
+        ));
         append(
             menu,
             MF_STRING,
@@ -1959,6 +2145,9 @@ pub fn track_skin_popup_menu(
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
 
         append(menu, MF_STRING, SKIN_MENU_HIDE as usize, &hide);
+        // 冻结/解冻放第三分区（隐藏皮肤之下、卸载皮肤之上）——它是运行时
+        // 动作，不并入上面的配置型勾选段；标签随冻结态翻转
+        append(menu, MF_STRING, SKIN_MENU_FREEZE as usize, &freeze_label);
 
         // 自定义项带分隔线自成一段、卸载始终垫底（破坏性操作不动位）
         if !custom_items.is_empty() {

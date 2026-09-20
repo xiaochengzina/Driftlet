@@ -250,6 +250,7 @@ pub fn get_skin_detail(
         directory: skin.directory.to_string_lossy().to_string(),
         loaded,
         hidden,
+        frozen: crate::window::factory::is_skin_frozen(&skin_id),
         permissions: skin.manifest.permissions.clone(),
         config,
         settings_schema: skin.manifest.settings.clone(),
@@ -544,6 +545,23 @@ pub async fn load_skins(
     ))
 }
 
+/// 批量卸载的唯一实现（进程内单一入口）：管理器命令与托盘「卸载所有皮肤」
+/// 共用。skin_ids = None = 取锁**之后**再快照全部已加载皮肤——与
+/// reload_all_skins 同口径，等锁期间新加载的皮肤不会被漏掉（审查 A-8），
+/// 也杜绝了托盘侧再抄一份锁/扇出（审查 B-1）。
+pub(crate) async fn unload_skins_impl(
+    app: AppHandle,
+    skin_ids: Option<Vec<String>>,
+) -> BatchOutcome {
+    let state = app.state::<AppState>();
+    let _guards = lifecycle_guards(&state).await;
+    let ids = skin_ids.unwrap_or_else(|| state.registry.loaded_ids());
+    batch_outcome(
+        "unload",
+        run_skins_concurrent(app.clone(), ids, SkinBatchOp::Unload).await,
+    )
+}
+
 /// 组批量卸载（管理器）：同 load_skins 的并发口径，全部皮肤一起淡出。
 #[tauri::command]
 pub async fn unload_skins(
@@ -552,12 +570,7 @@ pub async fn unload_skins(
     skin_ids: Vec<String>,
 ) -> Result<BatchOutcome, String> {
     require_manager(&window)?;
-    let state = app.state::<AppState>();
-    let _guards = lifecycle_guards(&state).await;
-    Ok(batch_outcome(
-        "unload",
-        run_skins_concurrent(app.clone(), skin_ids, SkinBatchOp::Unload).await,
-    ))
+    Ok(unload_skins_impl(app, Some(skin_ids)).await)
 }
 
 // ─── Configuration ───
@@ -1528,6 +1541,8 @@ pub async fn show_skin_context_menu(
                     .map(|s| s.manifest.window.edge_snap)
                     .unwrap_or(false)
             }),
+            // 手动冻结集合（运行时态，不经 config）：勾选态只看它
+            frozen: crate::window::factory::is_skin_frozen(&skin_id),
         }
     };
 
@@ -1645,6 +1660,13 @@ pub async fn show_skin_context_menu(
             if let Err(e) = set_skin_edge_snap_impl(&app, &skin_id, !quick.edge_snap) {
                 log::error!("skin menu edge-snap failed: {}", e);
             }
+        }
+        factory::SKIN_MENU_FREEZE => {
+            // 冻结/解冻当前皮肤（运行时动作，不持久化）：与托盘「皮肤冻结」
+            // 子菜单、编辑器「窗口」页「冻结皮肤/取消冻结」按钮同一入口——
+            // 写集合 + eval 注入/还原，再过漏斗同步托盘勾选与管理器徽标
+            crate::window::factory::set_skin_frozen(&app, &skin_id, !quick.frozen);
+            crate::hotkey::sync_tray_toggle_item(&app);
         }
         // 自定义项：≥ SKIN_MENU_CUSTOM_BASE。fire-and-forget 回投 DOM 事件
         // （与 desk-setting-changed 同 eval 通道；只通知，不动窗口存亡）
@@ -2324,6 +2346,7 @@ pub async fn install_skin_package(
         description_en: skin.manifest.description_en.clone(),
         loaded: false,
         hidden: false,
+        frozen: false,
         preview,
     };
 
@@ -2378,8 +2401,12 @@ pub fn take_update_auto_checked(window: tauri::WebviewWindow, app: AppHandle) ->
 #[derive(serde::Serialize)]
 pub struct FocusModeInfo {
     active: bool,
-    /// 用户偏好档（"hide" | "unload"）
+    /// 用户偏好档（"hide" | "freeze" | "unload"）——只驱动动作选择器高亮
     action: String,
+    /// 本次模式**进入时生效档**（"hide" | "freeze" | "unload"；未激活为空串）
+    /// ——状态卡文案必须用它而非偏好档，否则模式激活中改偏好档会显示成
+    /// 「卸载 · 已卸载 N 张」而实际按进入档归还（审查 A-11）
+    entry_action: String,
     auto_fullscreen: bool,
     /// 白名单（focus_exempt 皮肤 id 集合）
     exempt: Vec<String>,
@@ -2399,6 +2426,11 @@ pub fn get_focus_mode_state(
     Ok(FocusModeInfo {
         active: cfg.focus_mode.active,
         action: cfg.focus_mode_action.clone(),
+        entry_action: if cfg.focus_mode.active {
+            cfg.focus_mode.action.clone()
+        } else {
+            String::new()
+        },
         auto_fullscreen: cfg.focus_mode_auto_fullscreen,
         exempt: cfg
             .skin_settings
@@ -2460,8 +2492,8 @@ pub fn set_focus_exempt(
         .map_err(|e| crate::i18n::trf(&lang, crate::i18n::Key::ConfigSaveFailed, &[&e.to_string()]))
 }
 
-/// 设置专注模式动作偏好档（"hide" | "unload"）——模式激活期间改档不影响
-/// 本次还原口径（退出按进入档还原，见 focus.rs）
+/// 设置专注模式动作偏好档（"hide" | "freeze" | "unload"）——模式激活期间
+/// 改档不影响本次还原口径（退出按进入档还原，见 focus.rs）
 #[tauri::command]
 pub fn set_focus_mode_action(
     window: tauri::WebviewWindow,
@@ -2471,7 +2503,11 @@ pub fn set_focus_mode_action(
     require_manager(&window)?;
     let state = app.state::<AppState>();
     let lang = state.lang();
-    let action = if action == "unload" { "unload" } else { "hide" };
+    let action = match action.as_str() {
+        "unload" => "unload",
+        "freeze" => "freeze",
+        _ => "hide",
+    };
     let mut cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
     cfg.focus_mode_action = action.to_string();
     config::save_config(&state.config_dir, &cfg)
@@ -2541,6 +2577,9 @@ pub async fn remove_skin(
             e
         );
     }
+    // 冻结簿记一并清理（手动 + 专注模式集合）——否则重装同 id 的皮肤
+    // 「落地即冻结」，幽灵状态无 UI 可解释（审查 A-13）
+    crate::window::factory::forget_skin_frozen(&skin_id);
     Ok(())
 }
 
@@ -2712,6 +2751,7 @@ pub async fn duplicate_skin(
         description_en: new_skin.manifest.description_en.clone(),
         loaded: false,
         hidden: false,
+        frozen: false,
         preview,
     })
 }
@@ -3033,6 +3073,47 @@ pub fn set_titlebar_warnings(
     let lang = state.lang();
     let mut config = state.config.lock().unwrap_or_else(|e| e.into_inner());
     config.titlebar_warnings = on;
+    config::save_config(&state.config_dir, &config)
+        .map_err(|e| trf(&lang, Key::ConfigSaveFailed, &[&e.to_string()]))
+}
+
+/// 冻结/解冻单个皮肤（运行时状态，不持久化）：冻结 = 该皮肤演示层定格
+///（rAF 降 1fps、CSS 动画暂停、定时器下限 1s——画面定格但照常显示）；
+/// 解冻 = 还原回原速。托盘「皮肤冻结」子菜单与本命令同走
+/// factory::set_skin_frozen + sync_tray_toggle_item 勾选同步。
+#[tauri::command]
+pub fn set_skin_frozen(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    skin_id: String,
+    on: bool,
+) -> Result<(), String> {
+    require_manager(&window)?;
+    let state = app.state::<AppState>();
+    let lang = state.lang();
+    if !state.registry.is_loaded(&skin_id) {
+        return Err(crate::i18n::tr(&lang, crate::i18n::Key::SkinNotLoaded).to_string());
+    }
+    crate::window::factory::set_skin_frozen(&app, &skin_id, on);
+    crate::hotkey::sync_tray_toggle_item(&app);
+    Ok(())
+}
+
+/// 隐藏皮肤暂停渲染开关（持久化 config.pause_rendering_when_hidden，默认开；
+/// 生效点 = factory 隐藏落地闸）。关→开切换时已隐藏的皮肤不回补节流（下次
+/// 显隐循环生效）；开→关时已隐藏的皮肤由各自下一次 show 前的 SetIsVisible(true)
+/// 归位——配对纪律不变，绝不留 false 残留。
+#[tauri::command]
+pub fn set_pause_rendering_when_hidden(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    on: bool,
+) -> Result<(), String> {
+    require_manager(&window)?;
+    let state = app.state::<AppState>();
+    let lang = state.lang();
+    let mut config = state.config.lock().unwrap_or_else(|e| e.into_inner());
+    config.pause_rendering_when_hidden = on;
     config::save_config(&state.config_dir, &config)
         .map_err(|e| trf(&lang, Key::ConfigSaveFailed, &[&e.to_string()]))
 }
@@ -3786,14 +3867,32 @@ pub(crate) fn open_log_window_impl(app: &AppHandle) -> Result<(), String> {
     }
     let (theme, lang) = {
         let state = app.state::<AppState>();
-        let config = state.config.lock().unwrap_or_else(|e| e.into_inner());
-        (config.theme.clone(), config.language.clone())
+        // current_theme 解析 auto（theme-boot.js 只认 light/dark，日志窗此前
+        // 直接下发原始 theme="auto" 使引导失效）；std Mutex 不可重入，故先
+        // 取 lang、再单独解析主题（审查 A-12）
+        let lang = state
+            .config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .language
+            .clone();
+        (config::current_theme(&state), lang)
+    };
+    // 首帧底色与管理器同款（审查 A-12）：WebView2 异步初始化 + 页面加载期间
+    // 不再露白色底；配色值与 style.css 的 --bg-app 双主题同值
+    let (bg_r, bg_g, bg_b) = if theme == "dark" {
+        (0x26, 0x2e, 0x39)
+    } else {
+        (0xf4, 0xf8, 0xfb)
     };
     let win = tauri::WebviewWindowBuilder::new(
         app,
         "log",
         tauri::WebviewUrl::App(format!("log.html?theme={}&lang={}", theme, lang).into()),
     )
+    .background_color(tauri::webview::Color(bg_r, bg_g, bg_b, 255))
+    // 浏览器参数（全环境统一，纪律见 factory::WEBVIEW_BROWSER_ARGS 头注）
+    .additional_browser_args(factory::WEBVIEW_BROWSER_ARGS)
     .title("Driftlet")
     .inner_size(860.0, 540.0)
     .min_inner_size(560.0, 360.0)

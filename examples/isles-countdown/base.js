@@ -82,6 +82,21 @@ window.Isles = (() => {
     return Math.round((target - today) / 86400000);
   };
 
+  /** 长跑自刷新（皮肤开发指南 §3.7）：intervalMs 后检查一次，safeNow()
+      为真才 location.reload()——不安全则 backoffMs 后重试（默认 1h）。
+      只有创作者知道自己的安全点：无状态皮肤恒真，有状态皮肤给判定
+      （如计时器只在就绪态刷）。重载后页面重起、计时链自然按间隔循环，
+      不会叠加定时器；宿主烘焙的入场淡入会自动重播。 */
+  const selfRefresh = (intervalMs, safeNow, backoffMs = 3600000) => {
+    const check = () => {
+      let ok = false;
+      try { ok = !safeNow || !!safeNow(); } catch { ok = false; }
+      if (ok) location.reload();
+      else setTimeout(check, backoffMs);
+    };
+    setTimeout(check, intervalMs);
+  };
+
   /** 跨零点重算（倒数类皮肤用）：回调注册一次即可 */
   const onMidnight = (fn) => {
     const arm = () => {
@@ -92,5 +107,5 @@ window.Isles = (() => {
     arm();
   };
 
-  return { bridge, lang, t, settings, setAccent, setTextColor, setScrimColor, setBgBlur, setMenuItems, onMenuItem, pad2, parseDay, daysUntil, onMidnight };
+  return { bridge, lang, t, settings, setAccent, setTextColor, setScrimColor, setBgBlur, setMenuItems, onMenuItem, pad2, parseDay, daysUntil, onMidnight, selfRefresh };
 })();
