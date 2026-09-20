@@ -8,6 +8,7 @@ use serde::Serialize;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::i18n::{Key, tr, trf};
 use crate::skin::loader::{self, validate_skin_id};
@@ -26,6 +27,11 @@ const MAX_FILES: usize = 10000;
 /// 缩略，这里允许创作者保留更精细的原始预览。
 /// （tools/pack-skin/src/main.rs 手工镜像了该上限——改动必须同步并重建）
 const MAX_PREVIEW_DIMENSION: u32 = 1280;
+
+/// 解压暂存目录的进程内序号：与 backup.rs 同款防撞（仅 PID + 纳秒在并行调用
+/// 下可能同名——inspect 不经 install_lock，可与安装并发，撞名会 create_dir_all
+/// 报已存在、或共享目录被对方 TempDirGuard 删除）。
+static PKG_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// loader.rs 认的预览文件名（三者只生效其一，查找顺序即此顺序）
 const PREVIEW_FILE_NAMES: [&str; 3] = ["preview.png", "preview.jpg", "preview.jpeg"];
@@ -292,12 +298,13 @@ fn extract_package(package_path: &Path, lang: &str) -> Result<TempDirGuard, Stri
     }
 
     let temp_dir = std::env::temp_dir().join(format!(
-        "driftlet-pkg-{}-{}",
+        "driftlet-pkg-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
-            .unwrap_or(0)
+            .unwrap_or(0),
+        PKG_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir_all(&temp_dir)
         .map_err(|e| trf(lang, Key::CreateTempDirFailed, &[&e.to_string()]))?;

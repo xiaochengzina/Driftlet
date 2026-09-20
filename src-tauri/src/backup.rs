@@ -15,6 +15,7 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tauri::{AppHandle, Manager};
 use zip::write::SimpleFileOptions;
@@ -29,6 +30,13 @@ const BACKUP_FORMAT: u64 = 1;
 const MAX_ZIP_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_FILES: usize = 5000;
+
+/// extract_backup 临时目录的进程内序号。仅用「PID + 纳秒」在并行调用下可能
+/// 撞名：Windows 时间戳粒度下同刻取值的两个线程会算出同一路径，一边
+/// create_dir_all 报 os error 183（已存在）、另一边的目录又被对方的
+/// TempDirGuard 删掉，导致读回空 manifest（app_version 变 None）——CI 实机
+/// 偶发（backup 两个往返测试同时失败）。单调序号保证进程内唯一。
+static EXTRACT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 // ─── Export ─────────────────────────────────────────────────────────────
 
@@ -706,12 +714,13 @@ fn extract_backup(package_path: &Path, lang: &str) -> Result<TempDirGuard, Strin
     }
 
     let temp_dir = std::env::temp_dir().join(format!(
-        "driftlet-backup-{}-{}",
+        "driftlet-backup-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
-            .unwrap_or(0)
+            .unwrap_or(0),
+        EXTRACT_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir_all(&temp_dir)
         .map_err(|e| trf(lang, Key::CreateTempDirFailed, &[&e.to_string()]))?;
