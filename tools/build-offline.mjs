@@ -12,7 +12,7 @@
  *   ④ 恢复被保护的标准包（构建失败也恢复——try/finally）。
  * 成功时 stdout 末行打印离线版产物路径（CI 捕获用）。
  */
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +24,9 @@ const dir = join(root, "src-tauri/target/release/bundle/nsis");
 const standard = join(dir, `Driftlet_${version}_x64-setup.exe`);
 const preserved = join(dir, `Driftlet_${version}_x64-setup.exe.preserve-tmp`);
 
-// ① 保护既有标准包（没有则无事）
+// ① 保护既有标准包（没有则无事）。上次中断可能残留保护副本——先清掉，
+//    否则 rename 目标存在会直接抛错（renameSync 不覆盖，见改名模块注释）
+if (existsSync(preserved)) rmSync(preserved, { force: true });
 const hasPreserved = existsSync(standard);
 if (hasPreserved) {
   renameSync(standard, preserved);

@@ -9,7 +9,7 @@
  * 两用：被 tools/build-offline.mjs import（renameOfflineInstaller），或直接
  * 命令行运行（stdout 只打印改名后的相对路径供 CI 捕获，exit 非 0 即失败）。
  */
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { basename } from "node:path";
@@ -20,7 +20,11 @@ export function renameOfflineInstaller(root) {
   const src = join(dir, `Driftlet_${conf.version}_x64-setup.exe`);
   const dst = join(dir, `Driftlet_${conf.version}_x64-setup-offline.exe`);
   if (!existsSync(src)) return null; // 未构建/已改名
-  renameSync(src, dst); // 目标已存在则覆盖（同一版本重复构建）
+  // Node 的 renameSync 在 Windows 上不覆盖已存在的目标（MoveFileEx 无
+  // REPLACE_EXISTING）：同一版本重复构建时目标还在，会 EPERM/EEXIST 直接
+  // 失败（本地发版实机踩中）——先删目标再改名
+  if (existsSync(dst)) rmSync(dst, { force: true });
+  renameSync(src, dst);
   return dst;
 }
 
