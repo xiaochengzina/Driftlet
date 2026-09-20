@@ -251,7 +251,6 @@ pub fn get_skin_detail(
         loaded,
         hidden,
         frozen: crate::window::factory::is_skin_render_frozen(&skin_id),
-        frozen_manual: crate::window::factory::is_skin_frozen(&skin_id),
         permissions: skin.manifest.permissions.clone(),
         config,
         settings_schema: skin.manifest.settings.clone(),
@@ -1542,8 +1541,8 @@ pub async fn show_skin_context_menu(
                     .map(|s| s.manifest.window.edge_snap)
                     .unwrap_or(false)
             }),
-            // 手动冻结集合（运行时态，不经 config）：勾选态只看它
-            frozen: crate::window::factory::is_skin_frozen(&skin_id),
+            // 冻结态（手动 ∪ 专注模式；运行时态，不经 config）：右键项按它显示与切换
+            frozen: crate::window::factory::is_skin_render_frozen(&skin_id),
         }
     };
 

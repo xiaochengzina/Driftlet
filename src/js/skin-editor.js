@@ -600,7 +600,7 @@ export default class SkinEditor {
               <!-- 冻结/解冻（运行时动作，不持久化）：标签随冻结态翻转；
                    后端经 sync_tray_toggle_item 发 skins-visibility-changed，
                    编辑器重灌后标签自翻（与显隐钮同一路径） -->
-              ${d.loaded ? `<button class="action-btn" id="btn-freeze">${d.frozen_manual ? t('editor.unfreeze') : t('editor.freeze')}</button>` : ''}
+              ${d.loaded ? `<button class="action-btn" id="btn-freeze">${d.frozen ? t('editor.unfreeze') : t('editor.freeze')}</button>` : ''}
             </div>
             <div class="action-row">
               ${d.loaded ? `<button class="action-btn" id="btn-reload">${t('editor.reload')}</button>` : ''}
@@ -1143,16 +1143,16 @@ export default class SkinEditor {
       }
     });
 
-    // 冻结/解冻（运行时动作）：目标态 = 当前手动冻结态（frozen_manual）取反
-    //——徽标口径是「手动 ∪ 专注模式」，但按钮只该切换用户自己的手动冻结，
-    // 否则模式冻结期间会显示「取消冻结」而点了又被模式重冻。后端 set_skin_frozen
+    // 冻结/解冻（运行时动作）：目标态 = 当前冻结态（手动 ∪ 专注模式）取反。
+    // 用户解冻优先——后端 set_skin_frozen(false) 会连专注模式集合一并清除，
+    // 5s 环 / show 漏斗不会再把这张皮肤冻回去。后端 set_skin_frozen
     // 走 sync_tray_toggle_item 漏斗，连带发 skins-visibility-changed——编辑器
     // 重灌后按钮标签与页眉「已冻结」徽标一起翻新（与显隐钮同路径，成功不手动
     // 复位按钮，避免与重灌竞态）
     this.container.querySelector('#btn-freeze')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
-      const next = !this.detail.frozen_manual;
+      const next = !this.detail.frozen;
       try {
         await API.setSkinFrozen(this.skinId, next);
         this.showToast(t(next ? 'editor.frozenOn' : 'editor.frozenOff'), 'info');

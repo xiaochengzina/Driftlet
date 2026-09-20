@@ -1949,6 +1949,13 @@ pub fn set_skin_frozen(app: &AppHandle, skin_id: &str, frozen: bool) {
             set.insert(skin_id.to_string());
         } else {
             set.remove(skin_id);
+            // 用户显式解冻优先：连模式集合一并清除——否则专注模式冻结档的
+            // 皮肤被用户「取消冻结」后，5s 维护环 / show 漏斗仍按模式集合把它
+            // 重新冻上（实机反馈：点了取消冻结约 5 秒后又冻回去）
+            FOCUS_FROZEN_SKINS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(skin_id);
         }
     }
     let js = if frozen {

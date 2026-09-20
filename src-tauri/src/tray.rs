@@ -314,7 +314,7 @@ pub fn create_tray(app: &AppHandle) -> Result<(), String> {
                     } else if let Some(skin_id) = other.strip_prefix("skinfrz:") {
                         // 「皮肤冻结」子菜单项：skinfrz:<skin_id> → 切换该皮肤冻结
                         //（勾选态由 sync_tray_toggle_item 漏斗按冻结集合回写）
-                        let frozen = !crate::window::factory::is_skin_frozen(skin_id);
+                        let frozen = !crate::window::factory::is_skin_render_frozen(skin_id);
                         crate::window::factory::set_skin_frozen(app, skin_id, frozen);
                         crate::hotkey::sync_tray_toggle_item(app);
                     } else if let Some(layout_id) = other.strip_prefix("layout:") {

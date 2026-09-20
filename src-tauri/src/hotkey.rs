@@ -103,7 +103,9 @@ pub fn sync_tray_toggle_item(app: &AppHandle) {
         items.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
     };
     for (id, item) in frz_items {
-        let _ = item.set_checked(crate::window::factory::is_skin_frozen(&id));
+        // 并集口径：专注模式冻结的皮肤同样显示勾选——用户看到「已冻结」后
+        // 取消勾选即解冻（用户操作优先，set_skin_frozen(false) 会清模式集合）
+        let _ = item.set_checked(crate::window::factory::is_skin_render_frozen(&id));
     }
 
     let item = state

@@ -345,11 +345,9 @@ pub struct SkinDetail {
     pub loaded: bool,
     /// 同 SkinInfo.hidden：已加载但窗口当前不可见（真实窗口状态）
     pub hidden: bool,
-    /// 冻结显示中（手动冻结 ∪ 专注模式冻结；运行时状态，不持久化）——徽标口径
+    /// 冻结显示中（手动冻结 ∪ 专注模式冻结；运行时状态，不持久化）——
+    /// 徽标与全部入口（托盘 / 右键 / 编辑器）统一口径；用户解冻优先
     pub frozen: bool,
-    /// 仅手动冻结集合（编辑器「冻结皮肤 / 取消冻结」按钮的口径）：专注模式的
-    /// 临时冻结不算用户显式冻结，按钮不因此显示「取消冻结」
-    pub frozen_manual: bool,
     /// skin.json 声明的敏感权限（原样透传，前端按分级展示）
     pub permissions: Vec<String>,
     pub config: SkinRuntimeConfig,
