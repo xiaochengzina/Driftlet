@@ -185,6 +185,10 @@ async fn enter_inner(app: &AppHandle, trigger: Trigger) -> Result<usize, String>
                 affected += 1;
             }
         }
+        // 过可见性漏斗：冻结改变了皮肤的展示状态（SkinInfo/SkinDetail.frozen
+        // = 手动 ∪ 模式集合），管理器「已冻结」徽标据此刷新——冻结档此前不过
+        // 漏斗，进模式后管理器仍显示「运行中」（实机反馈）
+        crate::hotkey::sync_tray_toggle_item(app);
     } else {
         // 与命令层同两把生命周期锁（批量并发卸载，不进并发交错——
         // 并发只在锁内这一批之间，见 run_skins_concurrent 头注）
@@ -286,6 +290,9 @@ async fn exit_inner(app: &AppHandle) -> Result<(usize, usize), String> {
                 None => skipped += 1,
             }
         }
+        // 同进入侧：退出归还模式冻结后，徽标回落到「运行中」（仍手动冻结的
+        // 保持「已冻结」）
+        crate::hotkey::sync_tray_toggle_item(app);
     } else {
         let _a = state.lifecycle_lock.lock().await;
         let _b = state.install_lock.lock().await;

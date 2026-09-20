@@ -398,7 +398,8 @@ pub fn build_skin_info_list(
                 description_en: skin.manifest.description_en.clone(),
                 loaded,
                 hidden,
-                frozen: crate::window::factory::is_skin_frozen(&skin.id),
+                // 徽标口径 = 手动 ∪ 专注模式（模式冻结的皮肤同样是「已冻结」）
+                frozen: crate::window::factory::is_skin_render_frozen(&skin.id),
                 preview,
             }
         })
