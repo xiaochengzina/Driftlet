@@ -3118,7 +3118,7 @@ pub fn set_pause_rendering_when_hidden(
         .map_err(|e| trf(&lang, Key::ConfigSaveFailed, &[&e.to_string()]))
 }
 
-/// 实验：共享皮肤渲染进程开关（默认关）。**只在启动时生效**——WebView2 的浏览器
+/// 实验：共享皮肤渲染进程开关（默认开）。**只在启动时生效**——WebView2 的浏览器
 /// 参数在环境创建时确定，运行期改会造出参数不一致的窗口，故这里只落盘，界面提示
 /// 「完全退出应用后重启生效」。取值与生效点见 factory::SHARE_RENDERER_PROCESS 头注。
 #[tauri::command]
@@ -3132,8 +3132,52 @@ pub fn set_share_renderer_process(
     let lang = state.lang();
     let mut config = state.config.lock().unwrap_or_else(|e| e.into_inner());
     config.share_renderer_process = on;
+    // 用户手动改开关 = 已接管，清除自动回退的待通知标记（否则开关明明是
+    // 开的却挂着「已自动关闭」的待弹通知，下次管理器就绪会弹过期 toast）
+    config.share_renderer_auto_disabled = false;
     config::save_config(&state.config_dir, &config)
         .map_err(|e| trf(&lang, Key::ConfigSaveFailed, &[&e.to_string()]))
+}
+
+/// 共享档频繁崩溃的自动回退落点（window/recovery.rs 的预算耗尽分支经
+/// worker 线程调这里——COM handler 在 UI 线程，不许碰 config 锁）。
+/// 开关落盘关闭 + 置一次性通知标记；下次完全重启恢复每皮肤独立
+/// renderer（浏览器参数在环境创建时定型，会话内拆不回）。
+/// config 已是关（用户手关/已翻过）则跳过——不覆盖用户选择、不重复写盘。
+#[cfg(target_os = "windows")]
+pub(crate) fn apply_renderer_sharing_fallback(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let mut config = state.config.lock().unwrap_or_else(|e| e.into_inner());
+    if !config.share_renderer_process {
+        return;
+    }
+    config.share_renderer_process = false;
+    config.share_renderer_auto_disabled = true;
+    match config::save_config(&state.config_dir, &config) {
+        Ok(()) => log::warn!(
+            "shared skin renderer auto-disabled after repeated renderer crashes — per-skin renderers resume on next full restart"
+        ),
+        Err(e) => log::error!("renderer-sharing fallback: save_config failed: {}", e),
+    }
+}
+
+/// 自动回退通知的一次性拉取（hotkey_error 同款约定）：管理器就绪时拉，
+/// 置位则清除标记并落盘后返回 true，前端 toast 告知用户开关已被自动关闭。
+#[tauri::command]
+pub fn take_renderer_fallback_notice(window: tauri::WebviewWindow, app: AppHandle) -> bool {
+    if require_manager(&window).is_err() {
+        return false;
+    }
+    let state = app.state::<AppState>();
+    let mut config = state.config.lock().unwrap_or_else(|e| e.into_inner());
+    if !config.share_renderer_auto_disabled {
+        return false;
+    }
+    config.share_renderer_auto_disabled = false;
+    if let Err(e) = config::save_config(&state.config_dir, &config) {
+        log::error!("take_renderer_fallback_notice: save_config failed: {}", e);
+    }
+    true
 }
 
 /// 跳转 GitHub 最新 release 下载页。URL 后端固定（不接受前端入参）；
@@ -3955,6 +3999,9 @@ pub(crate) fn open_log_window_impl(app: &AppHandle) -> Result<(), String> {
         }
         // 右键菜单 / F5·Ctrl+R 等浏览器加速键屏蔽（异步初始化重试，同管理器窗）
         factory::spawn_webview_hardening_retry(app, "log");
+        // 渲染进程崩溃自愈挂接（同皮肤窗，见 window/recovery.rs 头注）
+        crate::window::recovery::reset_recovery_state("log");
+        crate::window::recovery::spawn_process_failed_guard(&win);
     }
     Ok(())
 }

@@ -297,6 +297,9 @@ const API = {
   setShareRendererProcess(on) {
     return invoke('set_share_renderer_process', { on });
   },
+  takeRendererFallbackNotice() {
+    return invoke('take_renderer_fallback_notice');
+  },
   setSkinFrozen(skinId, on) {
     return invoke('set_skin_frozen', { skinId, on });
   },

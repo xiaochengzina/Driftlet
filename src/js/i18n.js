@@ -74,6 +74,7 @@ const MESSAGES = {
     'app.installSkin': '安装皮肤',
     'app.settingsKept': '你的皮肤设置数据将会保留',
     'app.hotkeyFailed': '全局快捷键「{hotkey}」注册失败，可能被其他程序占用——请到设置中更换',
+    'app.rendererFallback': '实验开关「共享皮肤渲染进程」因渲染进程频繁崩溃已自动关闭——完全重启后恢复每皮肤独立渲染；如需继续实验可在设置页重新开启',
 
     // ── 关于面板（about.js） ──
     'about.title': '关于',
@@ -262,7 +263,7 @@ const MESSAGES = {
     'settings.pauseRenderingHiddenOn': '隐藏时将暂停皮肤渲染',
     'settings.pauseRenderingHiddenOff': '隐藏的皮肤将照常渲染',
     'settings.shareRenderer': '共享皮肤渲染进程（实验）',
-    'settings.shareRendererHint': '实验：让所有皮肤共用一个渲染进程，省下每张皮肤的进程固定开销（本机 7 张实测内存约降四分之一、进程数 8→2）；代价是皮肤之间失去崩溃/卡死隔离——一张卡死会波及其它皮肤。需完全退出应用后重启生效。',
+    'settings.shareRendererHint': '实验：让皮肤共用一个渲染进程，内存占用约降四分之一。默认开启；代价是皮肤间失去崩溃/卡死隔离——一张卡死会波及全部（崩溃自动重载恢复；频繁崩溃时本开关自动关闭并提示）。改动需完全退出应用后重启生效。',
     'settings.shareRendererOn': '已开启，完全退出应用后重启生效',
     'settings.shareRendererOff': '已关闭，完全退出应用后重启生效',
     'settings.titlebarWarningsOff': '已关闭标题栏警告标识',
@@ -498,6 +499,7 @@ const MESSAGES = {
     'app.installSkin': 'Install Skin',
     'app.settingsKept': 'Your skin settings will be preserved',
     'app.hotkeyFailed': 'Failed to register the global hotkey "{hotkey}" — it may be taken by another app. Change it in Settings.',
+    'app.rendererFallback': 'The experimental "shared skin renderer process" switch was auto-disabled after repeated renderer crashes — per-skin renderers resume after a full restart. Re-enable it in Settings to keep experimenting.',
 
     // ── About panel (about.js) ──
     'about.title': 'About',
@@ -687,7 +689,7 @@ const MESSAGES = {
     'settings.pauseRenderingHiddenOn': 'Rendering will pause when skins are hidden',
     'settings.pauseRenderingHiddenOff': 'Hidden skins will keep rendering',
     'settings.shareRenderer': 'Share skin renderer process (experimental)',
-    'settings.shareRendererHint': 'Experimental: make all skins share a single renderer process, saving each skin per-process overhead (measured on 7 skins: memory down about a quarter, processes 8 to 2); the cost is losing crash/hang isolation between skins — one hung skin affects all of them. Takes effect only after fully quitting and restarting the app.',
+    'settings.shareRendererHint': 'Experimental: skins share a single renderer process, cutting memory usage by about a quarter. On by default; the cost is losing crash/hang isolation between skins — one hung skin affects all (crashes auto-reload; repeated crashes auto-disable this switch with a notice). Changes take effect only after fully quitting and restarting the app.',
     'settings.shareRendererOn': 'Enabled — fully quit and restart the app to apply',
     'settings.shareRendererOff': 'Disabled — fully quit and restart the app to apply',
     'settings.titlebarWarningsOff': 'Title bar warnings disabled',

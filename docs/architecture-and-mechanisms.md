@@ -42,7 +42,7 @@
 
 ## 2. Process & window overview
 
-**Process model**: one Rust host process + one WebView2 renderer process tree per window (by default). The experimental "Share skin renderer process" switch (Settings → General, off by default, **requires a full restart**) merges same-site skins (all served from `skin.localhost`) into one renderer — measured with 7 skins: renderers 8 → 2, memory about −27%, trading crash/hang isolation for memory (see the matching entry in Critical Mechanisms). Closing the manager window destroys it (reclaiming ~80 MB of renderer; with no skins loaded the whole WebView2 process tree exits, leaving only the Rust host), and summoning it from the tray rebuilds it (page reload ~1 s) — the hide-and-suspend route (WebView2 TrySuspend) was disproven on real machines; do not invest again (see docs/已知问题.md, dev-repo only).
+**Process model**: one Rust host process + skin renderers shared by default (the experimental "Share skin renderer process" switch, Settings → General, **on by default**, changing it requires a full restart): same-site skins (all served from `skin.localhost`) merge into one renderer — measured with 7 skins: renderers 8 → 2, memory about −27%; the lost crash/hang isolation is backed by ProcessFailed self-healing plus repeated-crash auto-fallback (see the matching entry in Critical Mechanisms), and turning the switch off returns to one renderer tree per skin. Closing the manager window destroys it (reclaiming ~80 MB of renderer; with no skins loaded the whole WebView2 process tree exits, leaving only the Rust host), and summoning it from the tray rebuilds it (page reload ~1 s) — the hide-and-suspend route (WebView2 TrySuspend) was disproven on real machines; do not invest again (see docs/已知问题.md, dev-repo only).
 
 **Window inventory**:
 
@@ -69,7 +69,7 @@
 | `app.js` | Main entry: startup sequence, nav rail/sidebar skeleton, routing (skin library / editor / panels) |
 | `api.js` | Tauri IPC wrapper (thin invoke layer + event listen helpers) |
 | `dom.js` | Shared DOM widgets: `esc`/`escAttr` (HTML escaping), `confirmDialog` (Esc/mask close, initial focus on Cancel, danger red vs primary blue), `bindEsc`, `closeOnMaskClick`, `bindHotkeyCapture`, `dispName` |
-| `i18n.js` | UI language zh-CN/en: flat dotted-key dictionaries (397 keys per language, strictly symmetric), `t(key, params)` placeholder substitution (**no escaping** — callers `esc()` first in HTML contexts), `initI18n` reads the backend at startup, `applyLang` persists and repaints |
+| `i18n.js` | UI language zh-CN/en: flat dotted-key dictionaries (398 keys per language, strictly symmetric), `t(key, params)` placeholder substitution (**no escaping** — callers `esc()` first in HTML contexts), `initI18n` reads the backend at startup, `applyLang` persists and repaints |
 | `skin-list.js` | Skin library list (group folding, three badge states hidden/loaded/unloaded, previews, placeholder icons) |
 | `skin-editor.js` | Skin editor: "Window" tab + "Skin Settings" tab (23 control types rendered by `renderCustomSettings`/`bindCustomSettings`) + actions area; all real-time sync listeners converge here |
 | `layouts.js` | Layout-preset panel (save/apply/overwrite/rename/delete; overwrite has a confirm dialog) |
@@ -82,7 +82,7 @@
 | `toast.js` | Global singleton toast (a new one replaces the old, fades out upward — don't appendChild your own) |
 | `log.js` | Log-window page (listen before pull, seq-based incremental merge, per-skin filtering) |
 
-**i18n discipline**: all UI copy goes through the `t()` dictionaries (same keys in both languages); skin schema copy (label/description/group/options) is author-provided and bypasses this module. **Key counts must stay symmetric** (currently 397 = 397).
+**i18n discipline**: all UI copy goes through the `t()` dictionaries (same keys in both languages); skin schema copy (label/description/group/options) is author-provided and bypasses this module. **Key counts must stay symmetric** (currently 398 = 398).
 
 **Theming**: CSS variables hang on `:root` (light is the default) and `:root[data-theme="dark"]`; theme option buttons carry their own `data-theme` attribute for JS. The manager's first-frame theme is guaranteed by creation-time baking (`index.html?theme=…`), `theme-boot.js` landing it synchronously before first paint, and a matching window/WebView2 background — no light flash on dark-theme reopen (details in critical-mechanisms).
 
@@ -94,10 +94,11 @@
 |---|---|
 | `lib.rs` | Startup sequence, AppState, the 5-second maintenance timer, tray assembly, manager-window lifecycle (destroy-on-close / rebuild), cold-start args |
 | `commands.rs` | Manager IPC commands (uniform first-line `require_manager`) + the `set_skin_*_impl` window-property convergence point + a large unit-test suite |
-| `policy.rs` | **Command policy table**: 133 commands registered across eight gate tiers + three completeness tests (below) |
+| `policy.rs` | **Command policy table**: 134 commands registered across eight gate tiers + three completeness tests (below) |
 | `window/factory.rs` | Skin-window creation, the frameless subclass (`skin_subclass_proc`), HWND registries for drag/resize/snap/click-through |
 | `window/registry.rs` | Loaded-skin registry (`RwLock<HashMap<id, WebviewWindow>>`) |
 | `window/snap.rs` | Edge snapping (in-place RECT rewrite in WM_MOVING; threshold/candidates/raw-trajectory) |
+| `window/recovery.rs` | Renderer crash/hang self-healing (`ProcessFailed` event → rate-limited auto `Reload`; do-not-regress rules in critical-mechanisms) |
 | `desktop.rs` | Pin-to-desktop pinner (250 ms z-order adjacency watchdog — deliberately no helper window, no state machine) |
 | `skin/types.rs` | Strong types: SkinManifest / SkinSettingKind (23 controls) / SkinRuntimeConfig / AppConfig |
 | `skin/loader.rs` | Skin-directory scan, skin.json validation, window-defaults normalization |
@@ -122,7 +123,7 @@
 
 **Lock model & ordering** (do not regress): `lifecycle_lock` (tokio; serializes load/unload/reload/reset and the skin_api lifecycle commands — "check-exists → register" is not atomic) → `install_lock` (tokio; serializes package install/uninstall, backup import/export, reload-all) → `settings_lock` (std; the two writers of settings.json vs directory replacement). Guards must be Send to cross .await; no reverse paths, no ABBA. **Intra-batch concurrency**: `run_skins_concurrent` (op-parameterized Load/Unload/Reload) turns "a string of awaits inside the lock" into "one concurrent batch inside the lock" (shared by startup auto-load, focus-mode enter/exit, layout apply, backup import, reload-all, and the manager's group batch) — multiple skins appear together instead of one-by-one; concurrency exists only within the batch and two batches still never interleave. Also: **never hold a lock guard across a call that re-takes the same lock** (std Mutex is non-reentrant — holding the config guard while calling rebuild_tray_menu once deadlocked); **all Mutex poisoning is recovered** via `.lock().unwrap_or_else(|e| e.into_inner())` (service continues after a panic on a locked path).
 
-**Command registration & the policy table (policy.rs — the single source of truth for the whole attack surface)**: all **133** IPC commands register a gate tier in `COMMAND_POLICIES` — eight tiers: **ManagerOnly (71)** / LogWindow (2) / Perm (38) / AnyPerm (open_external only, 1) / ControlTarget (7) / CallerSkin (8) / SkinLabel (4) / Ungated (2). The table doesn't change runtime behavior (the gates live in each command body); its value is three completeness tests: `policies_complete_and_marked` (table ↔ the lib.rs generate_handler! list are the same set in both directions, and each command body contains the gate-marker text of its registered tier), `perm_const_names_resolve` (permission const names anchor back to the real constants), and `gate_distribution_snapshot` (per-tier counts pinned). **New-command discipline: gate on the first line of the body + one row in the table, or cargo test goes red**; a new command module must register in `policy::tests::module_source`.
+**Command registration & the policy table (policy.rs — the single source of truth for the whole attack surface)**: all **134** IPC commands register a gate tier in `COMMAND_POLICIES` — eight tiers: **ManagerOnly (72)** / LogWindow (2) / Perm (38) / AnyPerm (open_external only, 1) / ControlTarget (7) / CallerSkin (8) / SkinLabel (4) / Ungated (2). The table doesn't change runtime behavior (the gates live in each command body); its value is three completeness tests: `policies_complete_and_marked` (table ↔ the lib.rs generate_handler! list are the same set in both directions, and each command body contains the gate-marker text of its registered tier), `perm_const_names_resolve` (permission const names anchor back to the real constants), and `gate_distribution_snapshot` (per-tier counts pinned). **New-command discipline: gate on the first line of the body + one row in the table, or cargo test goes red**; a new command module must register in `policy::tests::module_source`.
 
 **Vendored patches** (`src-tauri/vendor/`, pointed to by `[patch.crates-io]`; preserve across dependency upgrades, never overwrite): ① `tauri-runtime-wry` — the `Destroyed` patch for dead window handles (killing a process never posts WM_DESTROY), marked NOTE(driftlet); ② `tray-icon` — the 0.24 garbage-mask HICON fix + the quiet `NIM_DELETE` variant on the `TaskbarCreated` path (after an explorer restart the old icon is already dead, so deletion inevitably fails — don't error). Plus the comctl32 v6 manifest scheme in `build.rs` (the cargo-test exe once crashed at startup with `0xc0000139` due to the embedded manifest — the fix must not be taken apart).
 

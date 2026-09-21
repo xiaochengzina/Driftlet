@@ -43,8 +43,8 @@ export default class Settings {
     this.titlebarWarnings = config.titlebar_warnings !== false;
     // 默认开：仅显式存了 false 才视为关闭（与后端 serde default 一致）
     this.pauseRenderingHidden = config.pause_rendering_when_hidden !== false;
-    // 默认关：仅显式存了 true 才算开启（实验开关）
-    this.shareRendererProcess = config.share_renderer_process === true;
+    // 默认开：仅显式存了 false 才视为关闭（与后端 serde default 一致）
+    this.shareRendererProcess = config.share_renderer_process !== false;
 
     this.render();
   }

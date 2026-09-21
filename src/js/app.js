@@ -111,6 +111,16 @@ class App {
       console.error('takeHotkeyError failed:', err);
     }
 
+    // 共享渲染进程实验档因频繁崩溃被自动回退关闭：一次性拉取（取走即清
+    // 标记），命中即 toast 告知——开关状态以设置页为准，这里负责解释
+    try {
+      if (await API.takeRendererFallbackNotice()) {
+        showToast(t('app.rendererFallback'), 'error');
+      }
+    } catch (err) {
+      console.error('takeRendererFallbackNotice failed:', err);
+    }
+
     // 启动更新检测（默认开；内部自行处理失败与弹窗，不阻塞首屏）
     initUpdateCheck();
 

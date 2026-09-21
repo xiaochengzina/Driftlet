@@ -1091,20 +1091,46 @@ pub fn create_skin_window(
     #[cfg(target_os = "windows")]
     spawn_webview_hardening_retry(app, &label);
 
+    // 渲染进程崩溃/挂起自愈挂接（机制与限频见 window/recovery.rs 头注）；
+    // 重建即重置恢复状态（手动刷新 = 用户已知情重试，额度重新计）。
+    #[cfg(target_os = "windows")]
+    {
+        crate::window::recovery::reset_recovery_state(&label);
+        crate::window::recovery::spawn_process_failed_guard(&window);
+    }
+
     // 网页皮肤自动刷新（window.refresh_seconds）：普通线程按间隔 location.reload()
-    // ——登录态在 cookie 罐里，重载不掉线。闭包持有**建窗时的窗口句柄**：
-    // 皮肤卸载/重载后旧窗销毁，eval 返回 Err 自然退出——按 sid 从注册表重查
-    // 会命中重载后的新窗，旧线程叠加存活（每 reload 多一个线程，页面每周
-    // 期被刷 N 次），那是一条泄漏，勿改回去。
+    // ——登录态在 cookie 罐里，重载不掉线。**退出条件（勿回归）= 建窗实例身份
+    // 核对**：eval 对死窗恒返回 Ok（非 tracing 构建是 send-only，消息投递成功
+    // 即 Ok、主线程查找失败静默丢弃——2026-09 审查 F3 实证），「eval 返回 Err
+    // 自然退出」不成立；按 label 重查 + 比对建窗时 HWND——窗口销毁（None）或
+    // 重建（HWND 不同）即退出。直接持有旧窗句柄 eval 也不可用作存活判定（同
+    // 理恒 Ok），且按 label 重查裸用会命中新窗叠刷（每 reload 多一个线程）。
+    // HWND 被系统回收复用的残余窗口期里误刷的是同 label 新窗（同皮肤，无害）。
     if is_web {
         if let Some(secs) = skin.manifest.window.refresh_seconds.filter(|s| *s > 0) {
-            let win = window.clone();
+            let handle = app.clone();
+            let label_for_refresh = label.clone();
+            // 建窗实例身份（hwnd 仅 Windows 可取；非 Windows 退化为「销毁即
+            // 退出」——本应用实际只发 Windows，重建叠刷的残余风险随之仅限
+            // 非 Windows 平台）
+            #[cfg(target_os = "windows")]
+            let created_hwnd = window.hwnd().ok().map(|h| h.0 as isize);
+            #[cfg(not(target_os = "windows"))]
+            let created_hwnd: Option<isize> = None;
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(secs as u64));
-                    if win.eval("location.reload()").is_err() {
-                        break;
+                    let Some(current) = handle.get_webview_window(&label_for_refresh) else {
+                        break; // 窗口已销毁
+                    };
+                    #[cfg(target_os = "windows")]
+                    if current.hwnd().ok().map(|h| h.0 as isize) != created_hwnd {
+                        break; // 已重建——新实例有自己的刷新线程
                     }
+                    #[cfg(not(target_os = "windows"))]
+                    let _ = created_hwnd;
+                    let _ = current.eval("location.reload()");
                 }
             });
         }
@@ -1851,6 +1877,13 @@ static SHARED_BROWSER_ARGS: std::sync::LazyLock<String> =
 #[cfg(target_os = "windows")]
 pub fn set_renderer_sharing(on: bool) {
     SHARE_RENDERER_PROCESS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 本会话是否处于共享渲染进程档（recovery 的自动回退判定用；会话内取值
+/// 在建窗前已定型，运行期不变）。
+#[cfg(target_os = "windows")]
+pub fn renderer_sharing() -> bool {
+    SHARE_RENDERER_PROCESS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// 全部建窗点统一取的参数串（皮肤 / 管理器 / 日志窗——同环境必须一致）。

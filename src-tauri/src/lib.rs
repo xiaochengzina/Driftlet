@@ -573,6 +573,7 @@ pub fn run() {
             commands::download_update,
             commands::install_update,
             commands::take_hotkey_error,
+            commands::take_renderer_fallback_notice,
             commands::open_skins_folder,
             commands::pick_path,
             commands::open_skin_folder,
@@ -793,6 +794,13 @@ pub(crate) fn create_manager_window(app: &tauri::AppHandle) -> Option<tauri::Web
     // afterwards the 5s maintenance timer keeps re-applying both.
     #[cfg(target_os = "windows")]
     factory::spawn_webview_hardening_retry(app, "main");
+
+    // 渲染进程崩溃自愈挂接（同皮肤窗，见 window/recovery.rs 头注）
+    #[cfg(target_os = "windows")]
+    {
+        crate::window::recovery::reset_recovery_state("main");
+        crate::window::recovery::spawn_process_failed_guard(&manager);
+    }
 
     // Window event handler: close = destroy（回收渲染进程内存），唤回 = 重建
     let h = app.clone();
