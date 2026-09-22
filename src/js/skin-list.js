@@ -63,8 +63,13 @@ export default class SkinList {
   }
 
   async refresh() {
+    // 代际守卫（2026-09 全库审查 F3，照 skin-editor.load 同款模式）：批量
+    // 删除/加载期间事件连发 refresh 在飞，listSkins 响应乱序时旧快照不得
+    // 盖新列表（已删皮肤会短暂复活）
+    const gen = (this._refreshGen = (this._refreshGen || 0) + 1);
     try {
       const skins = await API.listSkins();
+      if (gen !== this._refreshGen) return true; // 已有更新的 refresh 在飞/落地
       // 皮肤更新（版本号变化）可能换了同路径的预览图：版本变化时 bust 一次
       for (const s of skins) {
         const prev = this._lastVersions.get(s.id);
@@ -75,6 +80,7 @@ export default class SkinList {
       this.render();
       return true;
     } catch (err) {
+      if (gen !== this._refreshGen) return true;
       // 失败保留旧列表（置空会让「数据还在」的列表误显「还没有皮肤」空态）
       this.showToast(t('list.loadFailed') + String(err), 'error');
       return false;
@@ -105,7 +111,7 @@ export default class SkinList {
   }
 
   // 组状态变更统一入口：先本地变更 + 重绘，再整体回写持久化；
-  // 落盘失败回滚到变更前并弹错（与视图切换/设置页开关同语义）。
+  // 落盘失败回滚到变更前并弹错（与设置页开关同语义）。
   // 返回是否保存成功（调用方决定要不要弹成功反馈）
   async _commitGroups(mutate) {
     const prevGroups = JSON.parse(JSON.stringify(this.groups));
@@ -626,11 +632,14 @@ export default class SkinList {
     const deleteSvg = `<svg width="12" height="12" viewBox="0 0 12 12"><line x1="2" y1="2" x2="10" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="10" y1="2" x2="2" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
 
     // Preview thumbnail（缓存戳稳定：仅重新截取/版本更新时 bump，见 bumpPreview）
+    // 显示名先算好（alt/卡片标题/删除钮 data-* 共用）：SkinInfo 无 name 字段
+    //（name_zh/name_en 拆分），dispName 按语言选取
+    const name = dispName(skin);
     let previewHtml = '';
     if (skin.preview) {
       const src = API.assetUrl(skin.preview) + '?v=' + (this.previewVersions.get(skin.id) || 0);
       // alt/src/data-* 一律 escAttr：皮肤包字段进双引号属性，esc() 不转义引号
-      previewHtml = `<img class="skin-preview-img" src="${escAttr(src)}" alt="${escAttr(skin.name)}" loading="lazy">`;
+      previewHtml = `<img class="skin-preview-img" src="${escAttr(src)}" alt="${escAttr(name)}" loading="lazy">`;
       previewHtml += `<div class="skin-preview-placeholder" style="display:none"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></div>`;
     } else {
       previewHtml = `<div class="skin-preview-placeholder"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></div>`;
@@ -640,7 +649,6 @@ export default class SkinList {
     // 绑架（纯白底/透明捕获的预览上深条是一块补丁）。名称全宽双行夹
     // 截断，再长由 title 悬停兜底；版本芯片随行右侧（身份元数据归
     // 标题行）；作者不进卡片（编辑器页眉「作者：」是其正式席位）
-    const name = dispName(skin);
     return `
       <div class="skin-card${selected}" data-skin-id="${escAttr(skin.id)}">
         <div class="skin-preview">

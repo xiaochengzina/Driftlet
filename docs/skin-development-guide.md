@@ -3,7 +3,7 @@
 > [中文版](皮肤开发指南.md) | English
 
 > The complete API documentation and specification for skin creators. After reading this document you can develop, debug, package, and publish a Driftlet skin on your own.
-> This document covers Driftlet 1.x (currently 1.2.8). For internal implementation details (mechanisms that must not regress), see `docs/critical-mechanisms.md`.
+> This document covers Driftlet 1.x (currently 1.2.9). For internal implementation details (mechanisms that must not regress), see `docs/critical-mechanisms.md`.
 
 ---
 
@@ -307,7 +307,7 @@ A skin is a page that lives on the desktop — written lean, the user never noti
 
 ## 4. Custom Settings (settings)
 
-Declare a `settings` array in `skin.json` and the manager's "Skin Settings" tab auto-generates controls from the declarations; values are persisted and readable in real time while the skin runs.
+Declare a `settings` array in `skin.json` and the manager's "Skin Settings" tab auto-generates controls from the declarations; values are persisted and readable in real time while the skin runs. **Two machine-enforced rules** (both rejected with a message at install/pack time): the array is capped at **200** entries, and every `key` must be unique within the skin.
 
 ```json
 "settings": [
@@ -322,7 +322,7 @@ Declare a `settings` array in `skin.json` and the manager's "Skin Settings" tab 
 
 | Field | Required | Description |
 |------|------|------|
-| `key` | Yes | Unique identifier (unique within the skin; it is the persistence key) |
+| `key` | Yes | Unique identifier (unique within the skin; it is the persistence key — duplicate keys are rejected by the install/pack-time validation) |
 | `type` | Yes | Control type, see §4.2 |
 | `label_zh` | No | Control title; `key` is shown if omitted (**the legacy field name `label` is still accepted**) |
 | `label_en` | No | English control title (preferred in the English UI; falls back to `label_zh` when missing — a single-language skin fills just one, see §4.5) |
@@ -912,7 +912,7 @@ await window.__DESK_PP__.invoke('skin_delete_any_path', { path: 'D:\\notes\\arch
 ```html
 <img src="http://skin.localhost/__fs__?path=D%3A%5Cphotos%5Ccat.png">
 ```
-(`path` is a percent-encoded absolute path; driftlet.js's `fileUrl(path)` builds it for you. Skins without `file_system` always get 404 from this endpoint; UNC paths (`\\host\share`) are always rejected — probing them would send NTLM auth outward. **Web skins, note**: when a skin whose `entry` is an http(s) URL declares `file_system`, the remote site cannot call any command (remote origins are rejected by the framework), so `__fs__` is its only reachable capability and it lands on the site's current content — an `http://` entry's page can additionally be rewritten by a network middleman; use this only on https sites you fully control.)
+(`path` is a percent-encoded absolute path; driftlet.js's `fileUrl(path)` builds it for you. Skins without `file_system` always get 404 from this endpoint; UNC paths (`\\host\share`) are always rejected — probing them would send NTLM auth outward. **Capacity rule**: non-Range requests (`<img>`/`fetch` and other whole-file references) are capped at **32 MB** (same as `skin_read_any_file`) and larger files get a 413; **for large files (video/audio) reference them with `<video>`/`<audio>` media elements** — the endpoint honors single-part `Range` requests (206, each response still capped at 32 MB), and the media stack continues with the next chunk, so multi-GB files play fine. **Web skins, note**: when a skin whose `entry` is an http(s) URL declares `file_system`, the remote site cannot call any command (remote origins are rejected by the framework), so `__fs__` is its only reachable capability and it lands on the site's current content — an `http://` entry's page can additionally be rewritten by a network middleman; use this only on https sites you fully control.)
 
 #### Skin Window Config (Permission `control`, Medium Risk)
 

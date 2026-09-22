@@ -21,8 +21,8 @@ const MAX_DIMENSION = 10000;  // MAX_DIMENSION（宽高上限，px）
 const MIN_ZOOM_PCT = 50;      // MIN_ZOOM（0.5）
 const MAX_ZOOM_PCT = 200;     // MAX_ZOOM（2.0）
 const MIN_OPACITY_PCT = 10;   // MIN_OPACITY（0.1）
-import { t, getLang } from './i18n.js';
-import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture } from './dom.js';
+import { t } from './i18n.js';
+import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture, pickLocalized } from './dom.js';
 import { renderPermChipsHTML } from './perms.js';
 
 // 调色板缺省预设色（skin.json 未声明 options 时）
@@ -69,6 +69,10 @@ export default class SkinEditor {
 
   async load(skinId) {
     const gen = ++this._gen;
+    // 加载时间戳（2026-09 全库审查 F5）：编辑器按钮成功分支直调 load 后，
+    // 后端 skin-loaded/unloaded 事件经 app.js onLoadStateChange 会再灌一次
+    // ——事件侧按 (skinId, ts) 去重，刚 load 过的皮肤不重复整页重建
+    this._lastLoadAt = { id: skinId, ts: Date.now() };
 
     // Unlisten previous skin if any
     if (this.unlistenMoved) {
@@ -228,6 +232,11 @@ export default class SkinEditor {
       this.unlistenWinCfg();
       this.unlistenWinCfg = null;
     }
+    // 录制中的皮肤热键捕获一并摘除（bindHotkeyCapture 头注契约：宿主销毁/
+    // 重绘/防叠开前必须 unbind——否则 window 级 capture 监听残留劫持键盘，
+    // 2026-09 全库审查 F4：录制中删除皮肤后任意按键曾触发凭空保存 toast）
+    this._skinHotkeyCapture?.unbind();
+    this._skinHotkeyCapture = null;
     this.container.innerHTML = `
       <div class="panel-empty">
         <div class="panel-empty-inner">
@@ -647,12 +656,11 @@ export default class SkinEditor {
     // 旧无后缀字段名经后端 serde alias 解析进 *_zh，下发即此形态）：
     // 界面语言优先取对应语言字段，缺失回退另一语言——单语言皮肤（只填
     // 一种语言）在两种界面语言下都显示创作者提供的那种语言。
-    // 分组键取当前语言的显示文案，保证同语言下同组归并
-    const pick = (enText, zhText) => {
-      const en = enText || '';
-      const zh = zhText || '';
-      return getLang() === 'en' ? (en || zh) : (zh || en);
-    };
+    // 文案选取 = dom.js 的 pickLocalized（对称字段 label_zh/label_en、
+    // group_zh/group_en、description_zh/description_en——单一事实源，
+    // 2026-09 全库审查 S-2 收口）；分组键取当前语言的显示文案，保证同
+    // 语言下同组归并
+    const pick = pickLocalized;
 
     const groups = [];
     const byName = new Map();

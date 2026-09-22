@@ -151,11 +151,14 @@ fn build_freeze_submenu(
         state.registry.loaded_ids().into_iter().collect();
 
     let mut builder = SubmenuBuilder::new(app, tr(lang, Key::TrayFreezeSkins));
-    let mut frz_items = state
+    // 先清后放锁（2026-09 全库审查 A-5，勿回归）：持映射锁跨整目录扫描
+    // IO 会把 sync_tray_toggle_item 漏斗挡在一次扫描上——clear 后即放锁，
+    // 扫描/构建进局部 map，末尾重取锁整体换入
+    state
         .skin_frz_items
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    frz_items.clear();
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 
     if loaded.is_empty() {
         let empty = MenuItemBuilder::new(tr(lang, Key::TraySkinsEmpty))
@@ -178,15 +181,20 @@ fn build_freeze_submenu(
         }
     }
 
+    let mut new_items = std::collections::HashMap::new();
     for (id, name) in named {
         let frozen = crate::window::factory::is_skin_frozen(&id);
         let item = CheckMenuItemBuilder::new(name)
             .id(format!("skinfrz:{}", id))
             .checked(frozen)
             .build(app)?;
-        frz_items.insert(id, item.clone());
+        new_items.insert(id, item.clone());
         builder = builder.item(&item);
     }
+    *state
+        .skin_frz_items
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = new_items;
     builder.build()
 }
 
@@ -200,11 +208,12 @@ fn build_skins_submenu(
         state.registry.loaded_ids().into_iter().collect();
 
     let mut builder = SubmenuBuilder::new(app, tr(lang, Key::TraySkinsMenu));
-    let mut vis_items = state
+    // 先清后放锁（同冻结子菜单的 A-5 纪律——持映射锁跨扫描 IO 会挡漏斗）
+    state
         .skin_vis_items
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    vis_items.clear();
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 
     if loaded.is_empty() {
         let empty = MenuItemBuilder::new(tr(lang, Key::TraySkinsEmpty))
@@ -236,6 +245,7 @@ fn build_skins_submenu(
         }
     }
 
+    let mut new_items = std::collections::HashMap::new();
     for (id, name) in named {
         let visible = state
             .registry
@@ -246,9 +256,13 @@ fn build_skins_submenu(
             .id(format!("skinvis:{}", id))
             .checked(visible)
             .build(app)?;
-        vis_items.insert(id, item.clone());
+        new_items.insert(id, item.clone());
         builder = builder.item(&item);
     }
+    *state
+        .skin_vis_items
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = new_items;
     builder.build()
 }
 

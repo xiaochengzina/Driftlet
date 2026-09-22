@@ -139,10 +139,22 @@ pub(crate) fn normalize_mode_flags(config: &mut AppConfig) -> bool {
 /// changed the id — otherwise residue accumulates in config.json forever.
 /// 分组归属表（skin_group_map）里的孤儿皮肤 id 一并清理；指向已消失组的
 /// 条目同清（皮肤回落「未分组」语义）。
+/// `exempt_ids` = 「有 skin.json 但解析失败」文件夹的派生 id（loader 的
+/// unparseable_manifest_fallback_ids）——manifest 暂时损坏不等于皮肤不存
+/// 在，其条目豁免清理（2026-09 全库审查 A-2；自定义 id + manifest 损坏的
+/// 残余缝隙见该函数头注）。
 /// Returns how many entries were removed.  Called at startup (lib.rs setup)
 /// and after a backup import (backup.rs).
-pub fn prune_stale_entries(config: &mut AppConfig, skins: &[crate::skin::types::Skin]) -> usize {
-    let valid: std::collections::HashSet<&str> = skins.iter().map(|s| s.id.as_str()).collect();
+pub fn prune_stale_entries(
+    config: &mut AppConfig,
+    skins: &[crate::skin::types::Skin],
+    exempt_ids: &[String],
+) -> usize {
+    let valid: std::collections::HashSet<&str> = skins
+        .iter()
+        .map(|s| s.id.as_str())
+        .chain(exempt_ids.iter().map(|s| s.as_str()))
+        .collect();
     let before =
         config.skin_settings.len() + config.loaded_skins.len() + config.skin_group_map.len();
     config
@@ -189,8 +201,14 @@ pub fn save_config(config_dir: &Path, config: &AppConfig) -> Result<(), String> 
 /// - 全部成功 → version 升为 2 并原子写回；某皮肤写入失败 → 保留其 custom 且
 ///   不升版本号，下次启动重试（防数据丢失）。已成功的条目照常写回。
 /// - 孤儿条目（皮肤已不存在）：custom 直接随版本升级丢弃——与启动时 prune
-///   删除孤儿条目的语义一致。
-pub fn migrate_v1_custom_settings(config_dir: &Path, skin_dirs: &[(String, PathBuf)]) {
+///   删除孤儿条目的语义一致。`exempt_ids`（manifest 解析失败文件夹的派生
+///   id）不算孤儿：保留 custom 且不升版本号，修好 manifest 后重试（同写
+///   入失败的保守语义，2026-09 全库审查 A-2）。
+pub fn migrate_v1_custom_settings(
+    config_dir: &Path,
+    skin_dirs: &[(String, PathBuf)],
+    exempt_ids: &[String],
+) {
     let path = config_dir.join(CONFIG_FILENAME);
     let Ok(raw) = fs::read_to_string(&path) else {
         return; // 缺失或不可读：无需迁移（损坏交给 load_config 备份重置）
@@ -243,6 +261,13 @@ pub fn migrate_v1_custom_settings(config_dir: &Path, skin_dirs: &[(String, PathB
                     }
                 }
                 None => {
+                    if exempt_ids.iter().any(|e| e == id) {
+                        // manifest 解析失败的文件夹：皮肤大概率还在，保留
+                        // custom 不升版本号——修好后下次启动重试（勿回归：
+                        // 此处曾直接丢弃，见函数头注 A-2）
+                        all_ok = false;
+                        continue;
+                    }
                     // 孤儿条目：皮肤已不存在，custom 随版本升级丢弃
                     entry.as_object_mut().unwrap().remove("custom");
                 }
@@ -368,7 +393,7 @@ mod tests {
         )
         .unwrap();
 
-        migrate_v1_custom_settings(&dir, &[("my-skin".to_string(), skin_dir.clone())]);
+        migrate_v1_custom_settings(&dir, &[("my-skin".to_string(), skin_dir.clone())], &[]);
 
         // 值写入皮肤文件夹，config.json 抹掉 custom 并升版本
         let values = crate::skin::settings::load_skin_settings(&skin_dir);
@@ -395,7 +420,7 @@ mod tests {
         )
         .unwrap();
 
-        migrate_v1_custom_settings(&dir, &[("my-skin".to_string(), skin_dir.clone())]);
+        migrate_v1_custom_settings(&dir, &[("my-skin".to_string(), skin_dir.clone())], &[]);
 
         let values = crate::skin::settings::load_skin_settings(&skin_dir);
         assert_eq!(
@@ -419,7 +444,7 @@ mod tests {
         )
         .unwrap();
 
-        migrate_v1_custom_settings(&dir, &[]);
+        migrate_v1_custom_settings(&dir, &[], &[]);
 
         let raw = read_raw(&dir);
         assert_eq!(raw["version"], 2);
@@ -441,7 +466,7 @@ mod tests {
         )
         .unwrap();
 
-        migrate_v1_custom_settings(&dir, &[("my-skin".to_string(), bad_dir)]);
+        migrate_v1_custom_settings(&dir, &[("my-skin".to_string(), bad_dir)], &[]);
 
         // 写入失败：custom 保留、版本不升，下次启动重试
         let raw = read_raw(&dir);
@@ -462,7 +487,7 @@ mod tests {
             r##"{"version":2,"skin_settings":{"my-skin":{"custom":{"accent":"#00ff00"}}}}"##;
         fs::write(dir.join(CONFIG_FILENAME), original).unwrap();
 
-        migrate_v1_custom_settings(&dir, &[]);
+        migrate_v1_custom_settings(&dir, &[], &[]);
 
         // v2 直接返回，文件一字节不动（custom 键如出现也原样保留，
         // serde 读入 AppConfig 时会忽略它）
@@ -481,9 +506,73 @@ mod tests {
         // 文件原样保留，交给 load_config 备份重置
         fs::write(dir.join(CONFIG_FILENAME), "[]").unwrap();
 
-        migrate_v1_custom_settings(&dir, &[]);
+        migrate_v1_custom_settings(&dir, &[], &[]);
 
         assert_eq!(fs::read_to_string(dir.join(CONFIG_FILENAME)).unwrap(), "[]");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 2026-09 全库审查 A-2 回归：manifest 解析失败文件夹的派生 id 在豁免
+    /// 清单里时，prune 不得删其条目；不在豁免清单（真孤儿）才删。
+    #[test]
+    fn prune_exempts_unparseable_manifest_fallback_ids() {
+        let mut cfg = AppConfig {
+            loaded_skins: vec!["broken-skin".to_string(), "gone-skin".to_string()],
+            ..AppConfig::default()
+        };
+        cfg.skin_settings.insert(
+            "broken-skin".to_string(),
+            crate::skin::types::SkinRuntimeConfig::default(),
+        );
+        cfg.skin_settings.insert(
+            "gone-skin".to_string(),
+            crate::skin::types::SkinRuntimeConfig::default(),
+        );
+        cfg.skin_group_map
+            .insert("broken-skin".to_string(), "grp".to_string());
+        cfg.skin_groups.push(crate::skin::types::SkinGroup {
+            id: "grp".to_string(),
+            name: "g".to_string(),
+            collapsed: false,
+        });
+
+        let removed = prune_stale_entries(&mut cfg, &[], &["broken-skin".to_string()]);
+
+        // 真孤儿 gone-skin 被清；豁免的 broken-skin 三类条目全留
+        assert!(cfg.skin_settings.contains_key("broken-skin"));
+        assert!(cfg.loaded_skins.iter().any(|s| s == "broken-skin"));
+        assert_eq!(
+            cfg.skin_group_map.get("broken-skin"),
+            Some(&"grp".to_string())
+        );
+        assert!(!cfg.skin_settings.contains_key("gone-skin"));
+        assert!(!cfg.loaded_skins.iter().any(|s| s == "gone-skin"));
+        assert!(removed > 0);
+    }
+
+    /// 2026-09 全库审查 A-2 回归：v1 迁移遇到豁免 id（manifest 损坏）时
+    /// 保留 custom 且不升版本号（修好后重试），不是当孤儿丢弃。
+    #[test]
+    fn migrate_keeps_custom_for_exempt_broken_manifest() {
+        let dir = unique_dir("exempt");
+        fs::write(
+            dir.join(CONFIG_FILENAME),
+            r##"{"version":1,"skin_settings":{"broken-skin":{"custom":{"accent":"#00ff00"}}}}"##,
+        )
+        .unwrap();
+
+        migrate_v1_custom_settings(&dir, &[], &["broken-skin".to_string()]);
+
+        let raw = read_raw(&dir);
+        assert_eq!(
+            raw["version"], 1,
+            "exempt id must hold the version back for retry"
+        );
+        assert_eq!(
+            raw["skin_settings"]["broken-skin"]["custom"]["accent"],
+            "#00ff00"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

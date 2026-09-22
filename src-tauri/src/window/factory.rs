@@ -1100,40 +1100,57 @@ pub fn create_skin_window(
     }
 
     // 网页皮肤自动刷新（window.refresh_seconds）：普通线程按间隔 location.reload()
-    // ——登录态在 cookie 罐里，重载不掉线。**退出条件（勿回归）= 建窗实例身份
-    // 核对**：eval 对死窗恒返回 Ok（非 tracing 构建是 send-only，消息投递成功
-    // 即 Ok、主线程查找失败静默丢弃——2026-09 审查 F3 实证），「eval 返回 Err
-    // 自然退出」不成立；按 label 重查 + 比对建窗时 HWND——窗口销毁（None）或
-    // 重建（HWND 不同）即退出。直接持有旧窗句柄 eval 也不可用作存活判定（同
-    // 理恒 Ok），且按 label 重查裸用会命中新窗叠刷（每 reload 多一个线程）。
-    // HWND 被系统回收复用的残余窗口期里误刷的是同 label 新窗（同皮肤，无害）。
+    // ——登录态在 cookie 罐里，重载不掉线。**退出条件（勿回归）= 建窗代际**：
+    // ① eval 对死窗恒返回 Ok（非 tracing 构建 send-only、消息被静默丢弃，
+    // 2026-09 审查 F3），不能靠它退出；② 按 label 重查 + 比对建窗 HWND 也不
+    // 成立（2026-09 全库审查 A-3）——destroy→create 同线程常复用同一 HWND
+    // 值，旧线程身份比对永久通过、永不退出，每次撞穿刷新频率静默翻倍。故
+    // 用单调代际：建窗即 bump，线程持建窗代际每拍比对——销毁（查无 label）
+    // 或重建（代际前移）都确定性退出，新窗自带新线程不叠刷。
     if is_web {
         if let Some(secs) = skin.manifest.window.refresh_seconds.filter(|s| *s > 0) {
             let handle = app.clone();
             let label_for_refresh = label.clone();
-            // 建窗实例身份（hwnd 仅 Windows 可取；非 Windows 退化为「销毁即
-            // 退出」——本应用实际只发 Windows，重建叠刷的残余风险随之仅限
-            // 非 Windows 平台）
-            #[cfg(target_os = "windows")]
-            let created_hwnd = window.hwnd().ok().map(|h| h.0 as isize);
-            #[cfg(not(target_os = "windows"))]
-            let created_hwnd: Option<isize> = None;
+            let gen = bump_skin_window_gen(&label);
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(secs as u64));
+                    if skin_window_gen(&label_for_refresh) != gen {
+                        break; // 窗口已销毁或已重建——新实例有自己的刷新线程
+                    }
                     let Some(current) = handle.get_webview_window(&label_for_refresh) else {
                         break; // 窗口已销毁
                     };
-                    #[cfg(target_os = "windows")]
-                    if current.hwnd().ok().map(|h| h.0 as isize) != created_hwnd {
-                        break; // 已重建——新实例有自己的刷新线程
-                    }
-                    #[cfg(not(target_os = "windows"))]
-                    let _ = created_hwnd;
                     let _ = current.eval("location.reload()");
                 }
             });
         }
+    }
+
+    /// 皮肤窗口建窗代际（单调递增，按 label）：网页皮肤自刷新线程的实例身份
+    ///（见 create_skin_window 该段注释——HWND 回收复用会撞穿句柄比对，2026-09
+    /// 全库审查 A-3）。只增不清：u64 按建窗频率永不耗尽；label 残留字节级，
+    /// 不做卸载清理。
+    static SKIN_WINDOW_GENS: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+    /// 建窗即 bump 并返回新代际（仅网页皮肤自刷新路径调用）。
+    fn bump_skin_window_gen(label: &str) -> u64 {
+        let mut map = SKIN_WINDOW_GENS.lock().unwrap_or_else(|e| e.into_inner());
+        let gen = map.entry(label.to_string()).or_insert(0);
+        *gen += 1;
+        *gen
+    }
+
+    /// 读当前代际；label 未登记 = 0（首次 bump 后即 ≥1）。
+    fn skin_window_gen(label: &str) -> u64 {
+        SKIN_WINDOW_GENS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(label)
+            .copied()
+            .unwrap_or(0)
     }
 
     // 5. Listen for move events

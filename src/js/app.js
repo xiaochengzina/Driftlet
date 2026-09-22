@@ -148,12 +148,19 @@ class App {
   // change load state or ask us to open a skin's config page while this
   // window is open, so keep the list and the editor in sync.
   bindBackendEvents() {
-    listen('open-skin-config', (event) => {
+    listen('open-skin-config', async (event) => {
+      // 先消费后端暂存（旧暂存不随事件自动作废——不清掉的话管理器下次
+      // 销毁重建 init 会拉到它再跳一次「幽灵配置页」，2026-09 全库审查 A-4）；
+      // 事件载荷更新鲜，一律以事件为准
+      await API.takePendingOpenConfig().catch(() => null);
       this.skinList.select(event.payload);
     });
-    // 双击 .dskin 热启动（第二实例转发）：进入安装引导
-    listen('open-skin-package', (event) => {
-      this.wizard.open(event.payload);
+    // 双击 .dskin 热启动（第二实例转发）：进入安装引导。同样先消费暂存
+    //（热双击时暂存与事件并存——不取走则下次重建 init 拉到同一暂存再弹
+    // 一次「幽灵向导」，2026-09 全库审查 A-1）
+    listen('open-skin-package', async (event) => {
+      const pending = await API.takePendingPackageInstall().catch(() => null);
+      this.wizard.open(pending || event.payload);
     });
     listen('skin-loaded', async (event) => {
       await this.skinList.refresh();
@@ -665,6 +672,10 @@ class App {
     this._loadStateTimers.set(skinId, setTimeout(() => {
       this._loadStateTimers.delete(skinId);
       if (this.skinEditor.skinId === skinId) {
+        // 去重（2026-09 全库审查 F5）：编辑器按钮成功分支刚直调过 load
+        // （ts 在 1s 窗口内）时，本事件路径不再重复整页重建
+        const last = this.skinEditor._lastLoadAt;
+        if (last?.id === skinId && Date.now() - last.ts < 1000) return;
         this.skinEditor.load(skinId);
       }
     }, 80));

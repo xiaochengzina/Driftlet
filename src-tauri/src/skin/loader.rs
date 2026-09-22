@@ -81,6 +81,41 @@ pub fn scan_skins_directory(skins_dir: &Path) -> Vec<Skin> {
     skins
 }
 
+/// 扫描「有 skin.json 但解析/读取失败」的文件夹，返回按文件夹名派生的
+/// 皮肤 id（slug 口径，与 [`resolve_skin_id`] 缺省分支一致）。用途 =
+/// `prune_stale_entries` 与 v1 迁移的**豁免清单**（2026-09 全库审查 A-2，
+/// 勿回归）：「manifest 暂时损坏/不可读」绝不等于「皮肤已不存在」——扫描
+/// 跳过即 prune 抹配置的静默数据丢失路径曾经存在（手改 skin.json 存了语
+/// 法错误 → 下次启动窗口配置/专属热键/组归属被删并落盘）。
+/// 已知残余缝隙（刻意接受并文档化）：manifest 声明了自定义 id 且恰好损坏
+/// 时无法反推其 id，该皮肤的条目仍会被当孤儿清理。「存在坏 manifest 即整
+/// 轮不 prune」的保守方案被否决——一个废弃坏目录会永久冻结孤儿清理。
+pub fn unparseable_manifest_fallback_ids(skins_dir: &Path) -> Vec<String> {
+    let mut ids = Vec::new();
+    let Ok(entries) = fs::read_dir(skins_dir) else {
+        return ids;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(folder_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if folder_name.starts_with('.') {
+            continue;
+        }
+        if !path.join("skin.json").exists() {
+            continue;
+        }
+        if load_skin_manifest(&path).is_err() {
+            ids.push(slugify_skin_id(folder_name));
+        }
+    }
+    ids
+}
+
 /// skin.json 体积上限：手写/打包的清单都是小文件，超限即视为异常
 pub(crate) const MAX_MANIFEST_BYTES: u64 = 1024 * 1024; // 1 MB
 
@@ -170,6 +205,26 @@ pub fn load_skin_manifest(skin_dir: &Path) -> Result<SkinManifest, String> {
         let entry_path = skin_dir.join(&manifest.entry);
         if !entry_path.exists() {
             return Err(format!("Entry file '{}' not found", manifest.entry));
+        }
+    }
+
+    // settings 声明校验（2026-09 全库审查 B-7，勿回归）：条数上限 + key
+    // 唯一——超量声明卡管理器设置页渲染；重复 key 时 effective_settings
+    // （loader 后写赢）与 skin_set_setting（先找赢）口径分裂。指南发布检
+    // 查单原只靠作者自律，此处机器兜底；pack-skin 有镜像（AGENTS #2）。
+    if manifest.settings.len() > crate::skin::types::MAX_SETTINGS_COUNT {
+        return Err(format!(
+            "too many settings ({} items, limit {})",
+            manifest.settings.len(),
+            crate::skin::types::MAX_SETTINGS_COUNT
+        ));
+    }
+    {
+        let mut seen = std::collections::HashSet::new();
+        for def in &manifest.settings {
+            if !seen.insert(def.key.as_str()) {
+                return Err(format!("duplicate setting key '{}'", def.key));
+            }
         }
     }
 
@@ -654,6 +709,65 @@ mod tests {
         assert_eq!(found[0].id, "normal-skin");
 
         let _ = fs::remove_dir_all(&skins);
+    }
+
+    /// 2026-09 全库审查 A-2：豁免清单只收「有 skin.json 但解析失败」的文件
+    /// 夹（派生 slug id）；好皮肤/无 skin.json/点开头目录都不进清单。
+    #[test]
+    fn unparseable_manifest_fallback_ids_only_flags_broken_folders() {
+        let skins = unique_dir("unparseable");
+        // 好皮肤：不进清单
+        make_skin(&skins.join("good-skin"));
+        // 坏 manifest：进清单（slug = 文件夹名派生）
+        let broken = skins.join("broken skin 中文");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("skin.json"), "{ not json").unwrap();
+        // 无 skin.json 的文件夹：不是皮肤也不进清单
+        fs::create_dir_all(skins.join("random-folder")).unwrap();
+        // 点开头目录里的坏 manifest：暂存目录，跳过
+        let dot = skins.join(".staging-x");
+        fs::create_dir_all(&dot).unwrap();
+        fs::write(dot.join("skin.json"), "{ not json").unwrap();
+
+        let ids = unparseable_manifest_fallback_ids(&skins);
+        assert_eq!(ids, vec![slugify_skin_id("broken skin 中文")]);
+
+        let _ = fs::remove_dir_all(&skins);
+    }
+
+    /// 2026-09 全库审查 B-7：settings 声明的机器校验——重复 key 与超量条
+    /// 数在安装端 loader 即拒（pack-skin 镜像同规）。
+    #[test]
+    fn manifest_rejects_duplicate_and_overflow_settings() {
+        let dir = unique_dir("settingsvalidate");
+        let dup = dir.join("dup-skin");
+        fs::create_dir_all(&dup).unwrap();
+        fs::write(dup.join("index.html"), "<html></html>").unwrap();
+        fs::write(
+            dup.join("skin.json"),
+            r#"{"name":"T","settings":[{"key":"a","type":"boolean"},{"key":"a","type":"number"}]}"#,
+        )
+        .unwrap();
+        let err = load_skin_manifest(&dup).unwrap_err();
+        assert!(err.contains("duplicate setting key"), "{}", err);
+
+        let fat = dir.join("fat-skin");
+        fs::create_dir_all(&fat).unwrap();
+        fs::write(fat.join("index.html"), "<html></html>").unwrap();
+        let mut defs = String::new();
+        for i in 0..=crate::skin::types::MAX_SETTINGS_COUNT {
+            defs.push_str(&format!(r#"{{"key":"k{}","type":"boolean"}},"#, i));
+        }
+        defs.pop();
+        fs::write(
+            fat.join("skin.json"),
+            format!(r#"{{"name":"T","settings":[{}]}}"#, defs),
+        )
+        .unwrap();
+        let err = load_skin_manifest(&fat).unwrap_err();
+        assert!(err.contains("too many settings"), "{}", err);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

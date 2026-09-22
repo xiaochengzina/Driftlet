@@ -36,7 +36,7 @@
 
 - **Tech stack**: Tauri v2 (Rust backend) + WebView2 (system runtime, not bundled) + Vite + vanilla-JS frontend (**deliberately no frontend framework** — the manager is a single-page utility UI; a framework's runtime cost and build complexity don't pay off. Shared widgets live in `src/js/dom.js` — don't create a third copy).
 - **License**: GPL v3; free and open-source, resale forbidden (the ten-clause user agreement ships on the installer license page / About panel).
-- **Current version**: 1.2.8. **Version numbers agree in four places** (hard rule): `package.json` / `package-lock.json` (two spots) / `src-tauri/Cargo.toml` / `src-tauri/tauri.conf.json`, plus the finalized CHANGELOG section heading (dev-repo only — the public repo's change record lives on the Releases page: the version's section lifted at release time + an English translation written then); the public repo's Release workflow has a version-gate script.
+- **Current version**: 1.2.9. **Version numbers agree in four places** (hard rule): `package.json` / `package-lock.json` (two spots) / `src-tauri/Cargo.toml` / `src-tauri/tauri.conf.json`, plus the finalized CHANGELOG section heading (dev-repo only — the public repo's change record lives on the Releases page: the version's section lifted at release time + an English translation written then); the public repo's Release workflow has a version-gate script.
 - **Data layout = portable mode**: everything lives next to the install directory — skins `<install dir>\skins\`, global config `<install dir>\config\config.json`, update downloads `<install dir>\update\`, bundled skin resources `<install dir>\bundled-skins\`; when the install dir is not writable (e.g. Program Files) everything falls back to `%APPDATA%\com.driftlet.app\` (legacy %APPDATA% configs migrate on first launch). WebView2 user data lives in `%LOCALAPPDATA%\com.driftlet.app\`.
 - **Two-repo split**: the dev repo (this one) keeps everything; the public repo (xiaochengzina/Driftlet) syncs by an exclusion list (`docs/` is whitelist-based: only the skin development guide, critical mechanisms, and this overview — in their dual versions — cross over; design spec / real-machine checklist / release process / proposals / known issues stay internal). Process: `docs/公开发布流程.md` (dev-repo only).
 
@@ -88,7 +88,7 @@
 
 ## 4. Backend architecture (src-tauri/src/)
 
-**Module tree (25)**:
+**Module tree (26)**:
 
 | Module | Responsibility |
 |---|---|
@@ -183,6 +183,7 @@ The root causes and defenses behind the "classic title bar sometimes appears" bu
 - The z-order must sit **immediately above** the icon window — below it, the desktop ListView (SysListView32) swallows every click.
 - When pinned, set `WS_EX_TOOLWINDOW` and clear `WS_EX_APPWINDOW` (invisible to taskbar/Alt+Tab, double insurance); when unpinning **clear both bits** (once only one was cleared). Fall back to HWND_TOP when topping z-order; verify the window's process ownership before touching it (never act on a recycled hwnd).
 - "Always on top" and "pin to desktop" are mutually exclusive, exactly one always on (pin by default); config load normalizes both-on/both-off to pin (`normalize_mode_flags`, including the wallpaper_layer migration).
+- **The alternative "parent the skin window to the desktop" approach was evaluated and rejected** (2026-09): probes proved the z-order works (the child rides the parent's band atomically — no 250 ms repair window), but three structural costs killed it — hard clipping to a single monitor (Progman only spans the primary), an explorer.exe restart destroys and rebuilds every skin, and reliance on undocumented internals (the same risk class as the removed wallpaper layer); the full evidence and the re-evaluation checklist live in critical-mechanisms' "The desktop-parent-window approach (evaluated, rejected)" section — walk that checklist before revisiting.
 
 ### 7.3 Position lock
 
@@ -256,7 +257,7 @@ Skin windows appear/leave with a fade (in: 180 ms / out: 150 ms, both ease-out) 
 
 `__DESK_PP__.invoke` forwards straight to `__TAURI_INTERNALS__.invoke` — any command registered in invoke_handler is callable by skins. Therefore **sensitive commands must carry their own permission checks**, and identity is judged purely by window label:
 
-- `require_manager` — manager commands (71): calls from skin windows always fail with "该命令仅允许管理器窗口调用" ("this command may only be called by the manager window");
+- `require_manager` — manager commands (72): calls from skin windows always fail with "该命令仅允许管理器窗口调用" ("this command may only be called by the manager window");
 - `require_perm(PERM_X)` — the skin must declare the permission in skin.json (the manifest is re-scanned on every call, so edits take effect immediately);
 - `caller_skin` — identity for the permission-free baseline (sandboxed operations: own-folder files / own-schema settings / logging / broadcast);
 - SkinLabel — harmless self-targeted commands (identity reverse-looked-up from the label: show_skin_context_menu / skin_set_menu_items / open_skin_devtools / skin_console_log);
@@ -369,7 +370,7 @@ The manager renderer's ~80 MB is the biggest resident block besides skins; the s
 
 ## 13. Testing, real-machine, and release
 
-- **Full backend tests**: `cargo test --manifest-path src-tauri/Cargo.toml` (mandatory after changes; currently 167 items — the policy table's three completeness tests, the window-broadcast completeness scan, snapping regressions, package safety, backup rollback, update verification, …; hardware probes are ignored and run manually).
+- **Full backend tests**: `cargo test --manifest-path src-tauri/Cargo.toml` (mandatory after changes; currently 174 items — the policy table's three completeness tests, the window-broadcast completeness scan, snapping regressions, package safety, backup rollback, update verification, …; hardware probes are ignored and run manually).
 - **Frontend build**: `npx vite build` (multi-page: index + log).
 - **The real-machine test checklist** (`docs/实机测试清单.md`, dev-repo only): **before every formal release the maintainer personally walks the whole list with the release-candidate installer** (new/changed features must add "steps + expectation" entries; ⭑ marks historical-incident regression points that every version must pass). No pass, no release.
 - **The public release process** (`docs/公开发布流程.md`, dev-repo only): finalize the release commit in the dev repo → sync to the public repo per the exclusion list (docs/ is whitelist-based) → verify → push → the Release workflow (version gate → frontend build → cargo test → NSIS packaging → SignPath signing (two conditions: public repo + vars.SIGNPATH_ENABLED; unsigned degrades to a plain CI build) → the signed package's SHA-256 written into the run summary) → create the GitHub Release (notes carry the SHA256 line + the signing statement — the in-app updater downloads and verifies exactly that file). Two artifacts ship: the standard installer + an offline variant (a `tauri.offline.conf.json` override embeds the full WebView2 runtime, +~205 MB (210 MB measured), for machines with no network; the update channel only ever uses the standard one). Build the offline variant locally with `npm run build:offline` (orchestrated by tools/build-offline.mjs: preserve any existing standard build → build → rename to the <-offline> suffix → restore — the bundler always writes the standard name first, and "produce-then-rename" would clobber a previously built standard package (learned in the field); the naming rule's single source is tools/rename-offline-installer.mjs, shared with CI). The README dual versions carry the Code signing policy section; `PRIVACY.md` is the bilingual privacy policy (honestly covering the update check's four kinds of network activity + the third-party skin trust boundary).
@@ -404,13 +405,16 @@ The manager renderer's ~80 MB is the biggest resident block besides skins; the s
 
 ### 15.2 The critical-mechanisms coverage map (proof nothing was dropped)
 
-All 25 sections of `docs/critical-mechanisms.md` are merged into this document per the map below (when this document is the one revised, the dual-version original is written back in sync):
+All 28 sections of `docs/critical-mechanisms.md` are merged into this document per the map below (when this document is the one revised, the dual-version original is written back in sync):
 
 | Critical-mechanisms section | Merged into |
 |---|---|
 | The frameless mechanism | §7.1 |
 | Pinning to the desktop | §7.2 |
+| The desktop-parent-window approach (evaluated, rejected) | §7.2, last part |
 | Position lock | §7.3 |
+| Skin enter/leave (fade in/out) | §7.13 |
+| Batch concurrent window show (load/unload) | §4 (lock model · in-batch concurrency) |
 | Skin dragging & context menu | §7.4 |
 | Border drag-resize (resizable) | §7.5 |
 | Edge snapping | §7.6 |

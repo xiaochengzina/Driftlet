@@ -35,7 +35,7 @@ pub fn handle_skin_request<R: tauri::Runtime>(
     // 保留端点 __fs__：任意绝对路径文件直出（file_system 权限门）——
     // 皮肤 id 只允许小写字母/数字/中划线，永不与 __fs__ 撞名。
     if relative_path == "__fs__" {
-        return handle_fs_reference(&ctx, uri.query());
+        return handle_fs_reference(&ctx, &request, uri.query());
     }
 
     let Some(canonical_file_path) = resolve_skin_file(&skins_dir, &relative_path) else {
@@ -163,6 +163,7 @@ fn is_settings_file_name(file_name: &str) -> bool {
 
 fn handle_fs_reference<R: tauri::Runtime>(
     ctx: &tauri::UriSchemeContext<'_, R>,
+    request: &http::Request<Vec<u8>>,
     query: Option<&str>,
 ) -> http::Response<Cow<'static, [u8]>> {
     let state = match ctx.app_handle().try_state::<crate::AppState>() {
@@ -190,17 +191,109 @@ fn handle_fs_reference<R: tauri::Runtime>(
     let Some(file_path) = parse_fs_query(query) else {
         return not_found();
     };
-    let bytes = match std::fs::read(&file_path) {
-        Ok(b) => b,
-        Err(_) => return not_found(),
+    let Ok(meta) = std::fs::metadata(&file_path) else {
+        return not_found();
     };
-    let mime = guess_mime(&file_path);
-    http::Response::builder()
-        .status(http::StatusCode::OK)
-        .header(http::header::CONTENT_TYPE, mime)
-        .header(http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .body(Cow::Owned(bytes))
-        .unwrap_or_else(|_| internal_server_error("failed to build response"))
+    serve_file_capped(request, &file_path, meta.len())
+}
+
+/// __fs__ 端点的容量闸与 Range 支持（2026-09 全库审查 A-4，勿回归）：
+/// 旧形态全量读入宿主内存且**无上限**——数 GB 文件一次分配即宿主 OOM
+///（命令孪生 skin_read_any_file 有 32MB 上限，此通道当时没有）。口径：
+/// - 无 Range 请求：≤ `fs::MAX_READ_BYTES`（32MB，与命令通道同值）直接
+///   200；超限回 413——诚实失败，绝不静默截断（<img>/fetch 拿到半截是
+///   坏的）。
+/// - Range 请求（<video>/<audio> 媒体栈按块取——指南 §5.3 广告的视频直
+///   引用场景赖此成立）：206 + Content-Range，单响应同样封顶
+///   `fs::MAX_READ_BYTES`，客户端续取下一段。
+fn serve_file_capped(
+    request: &http::Request<Vec<u8>>,
+    file_path: &std::path::Path,
+    total: u64,
+) -> http::Response<Cow<'static, [u8]>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mime = guess_mime(file_path);
+    let range = request
+        .headers()
+        .get(http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| parse_bytes_range(v, total));
+    if let Some((start, end)) = range {
+        // 单响应封顶：客户端（媒体栈）按 Content-Range 续取下一段
+        let end = end.min(start + crate::skin_api::fs::MAX_READ_BYTES - 1);
+        let span = (end - start + 1) as usize;
+        let Ok(mut f) = std::fs::File::open(file_path) else {
+            return not_found();
+        };
+        if f.seek(SeekFrom::Start(start)).is_err() {
+            return not_found();
+        }
+        let mut buf = vec![0u8; span];
+        if f.read_exact(&mut buf).is_err() {
+            return not_found();
+        }
+        return http::Response::builder()
+            .status(http::StatusCode::PARTIAL_CONTENT)
+            .header(http::header::CONTENT_TYPE, mime)
+            .header(
+                http::header::CONTENT_RANGE,
+                format!("bytes {}-{}/{}", start, end, total),
+            )
+            .header(http::header::ACCEPT_RANGES, "bytes")
+            .header(http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .body(Cow::Owned(buf))
+            .unwrap_or_else(|_| internal_server_error("failed to build response"));
+    }
+    if total > crate::skin_api::fs::MAX_READ_BYTES {
+        return http::Response::builder()
+            .status(http::StatusCode::PAYLOAD_TOO_LARGE)
+            .header(http::header::ACCEPT_RANGES, "bytes")
+            .body(Cow::Borrowed(&b""[..]))
+            .unwrap_or_else(|_| internal_server_error("failed to build response"));
+    }
+    match std::fs::read(file_path) {
+        Ok(bytes) => http::Response::builder()
+            .status(http::StatusCode::OK)
+            .header(http::header::CONTENT_TYPE, mime)
+            .header(http::header::ACCEPT_RANGES, "bytes")
+            .header(http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .body(Cow::Owned(bytes))
+            .unwrap_or_else(|_| internal_server_error("failed to build response")),
+        Err(_) => not_found(),
+    }
+}
+
+/// 解析单段 bytes Range（`bytes=start-end` / `bytes=start-` / `bytes=-N`）。
+/// 返回 (start, end) 闭区间；起点越界/空文件/畸形返回 None（调用方按无
+/// Range 走 200/413 口径——媒体栈不会发越界请求，无需 416 精确语义）。
+fn parse_bytes_range(value: &str, total: u64) -> Option<(u64, u64)> {
+    let spec = value.trim().strip_prefix("bytes=")?;
+    let (start_s, end_s) = spec.split_once('-')?;
+    if total == 0 {
+        return None;
+    }
+    if start_s.is_empty() {
+        // 尾 N 字节（bytes=-500）
+        let n: u64 = end_s.trim().parse().ok()?;
+        if n == 0 {
+            return None;
+        }
+        Some((total.saturating_sub(n), total - 1))
+    } else {
+        let start: u64 = start_s.trim().parse().ok()?;
+        if start >= total {
+            return None;
+        }
+        let end = if end_s.trim().is_empty() {
+            total - 1
+        } else {
+            end_s.trim().parse::<u64>().ok()?.min(total - 1)
+        };
+        if end < start {
+            return None;
+        }
+        Some((start, end))
+    }
 }
 
 /// 解析 __fs__ 端点的查询串：path 参数（percent 编码）必须是存在的普通

@@ -364,6 +364,19 @@ pub async fn import_backup(app: AppHandle, package_path: &Path) -> Result<(), St
     Ok(())
 }
 
+/// prune 的豁免清单（manifest 解析失败文件夹的派生 id）+ 响亮告警——依据
+/// 见 loader::unparseable_manifest_fallback_ids 头注（2026-09 全库审查 A-2）。
+fn exempt_unparseable(skins_dir: &std::path::Path) -> Vec<String> {
+    let ids = crate::skin::loader::unparseable_manifest_fallback_ids(skins_dir);
+    if !ids.is_empty() {
+        log::error!(
+            "import: skins with unparseable skin.json (their config entries are kept): {:?}",
+            ids
+        );
+    }
+    ids
+}
+
 /// 全量导入的「盘 → 内存」换装（Phase 3 锁段内调用）：从替换好的目录
 /// 读回 config（含孤儿清理与回存），整份换入内存；返回其余运行时镜像
 /// 所需的值。调用方必须正持 state.config 锁（见 import_backup Phase 3
@@ -374,7 +387,8 @@ fn reload_config_in_place(
 ) -> RuntimeMirrors {
     let skins = loader::scan_skins_directory(&state.skins_dir);
     let mut cfg = config::load_config(&state.config_dir);
-    let removed = config::prune_stale_entries(&mut cfg, &skins);
+    let removed =
+        config::prune_stale_entries(&mut cfg, &skins, &exempt_unparseable(&state.skins_dir));
     if removed > 0 {
         log::info!("import: pruned {} config entries of missing skins", removed);
     }
@@ -547,7 +561,7 @@ pub async fn import_backup_selective(
         merge_backup_layouts(&mut cfg, backup_cfg.layouts);
         // 选中皮肤的文件夹已在位， prune 只清真正的孤儿（防手改/半同步残留）
         let disk_skins = loader::scan_skins_directory(&state.skins_dir);
-        config::prune_stale_entries(&mut cfg, &disk_skins);
+        config::prune_stale_entries(&mut cfg, &disk_skins, &exempt_unparseable(&state.skins_dir));
         // 合并结果只存在于内存 + 这一次落盘——save 失败且进程随后在下次
         // 任何保存前退出，重启后皮肤文件已在而并入全丢（静默数据丢失且
         // 用户被告知成功）。必须透传报错（目录替换不可逆，但 Err 至少让

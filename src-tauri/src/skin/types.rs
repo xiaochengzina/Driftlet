@@ -250,6 +250,10 @@ pub(crate) fn is_url_entry(entry: &str) -> bool {
 pub const MAX_DIMENSION: u32 = 10000;
 pub const MIN_OPACITY: f64 = 0.1;
 
+/// settings 声明条数上限（loader 与 pack-skin 双侧校验，镜像同上对拍盯
+/// 守）：超量声明会卡管理器设置页渲染（2026-09 全库审查 B-7）。
+pub const MAX_SETTINGS_COUNT: usize = 200;
+
 /// 缩放比例上下限（「窗口」页滑块同范围）。与 MAX_DIMENSION/MIN_OPACITY
 /// 同层收口（2026-09 审查：此前住 commands.rs，下层 loader.rs 反向引用
 /// 顶层——依赖方向违反）。
@@ -557,8 +561,9 @@ pub struct AppConfig {
     /// 「默认皮肤」组）：一次性标记——用户删过的皮肤不复活、组被删过不重建。
     #[serde(default)]
     pub bundled_skins_seeded: bool,
-    /// 专注模式动作偏好（"hide" | "unload"）：隐藏档秒回不回收内存；卸载档
-    /// 回收内存但运行时状态丢失。默认隐藏（老用户的热键习惯无感）。
+    /// 专注模式动作偏好（"hide" | "freeze" | "unload"）：隐藏档秒回不回收内存；
+    /// 冻结档画面定格、CPU 大降、皮肤仍在；卸载档回收内存但运行时状态丢失。
+    /// 默认隐藏（老用户的热键习惯无感）。
     #[serde(default = "default_focus_mode_action")]
     pub focus_mode_action: String,
     /// 全屏时自动进入专注模式（默认关——升级用户不被打扰）。

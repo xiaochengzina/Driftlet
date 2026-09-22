@@ -20,6 +20,10 @@ const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024; // 解压后合计 1 GB
 const MAX_FILES: usize = 10000;
 /// 对齐安装端 loader.rs：skin.json 体积上限，超限即视为异常
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024; // 1 MB
+
+/// settings 声明条数上限（安装端 types.rs MAX_SETTINGS_COUNT 的镜像——
+/// 改动必须同步，对拍脚本盯守）：超量声明会卡管理器设置页渲染
+const MAX_SETTINGS_COUNT: usize = 200;
 /// 对齐安装端 package.rs：创作者自带预览图的尺寸上限（像素）。解码内存 =
 /// 宽×高×4B 驻留管理器渲染进程，112px 高的卡片用不到巨型原图
 const MAX_PREVIEW_DIMENSION: u32 = 1280;
@@ -460,6 +464,24 @@ fn main() {
     if !is_web && !skin_dir.join(&manifest.entry).exists() {
         fail(&format!("入口文件 '{}' 不存在", manifest.entry));
     }
+    // settings 声明校验（安装端 loader.rs 的镜像——超量卡设置页；重复 key
+    // 时 effective_settings（后写赢）与 skin_set_setting（先找赢）口径分裂，
+    // 打包期即拦下比安装期报错对创作者更友好）
+    if manifest.settings.len() > MAX_SETTINGS_COUNT {
+        fail(&format!(
+            "settings 声明条数超限：{} 条（上限 {} 条）",
+            manifest.settings.len(),
+            MAX_SETTINGS_COUNT
+        ));
+    }
+    {
+        let mut seen = std::collections::HashSet::new();
+        for def in &manifest.settings {
+            if !seen.insert(def.key.as_str()) {
+                fail(&format!("settings 存在重复的 key：\"{}\"", def.key));
+            }
+        }
+    }
     // 预览图尺寸上限（与安装端 package.rs 同口径）：头解析不出尺寸
     // （损坏/格式不明）只警告——那种图浏览器同样解不出，无内存风险
     for name in PREVIEW_FILE_NAMES {
@@ -470,7 +492,7 @@ fn main() {
         match image_dimensions(&path) {
             Some((w, h)) if w.max(h) > MAX_PREVIEW_DIMENSION => {
                 fail(&format!(
-                    "预览图 '{}' 尺寸 {}×{} 超过上限（最大边长 {} 像素）——管理器列表按 112px 高显示，超大预览只会白占内存",
+                    "预览图 '{}' 尺寸 {}×{} 超过上限（最大边长 {} 像素）——管理器列表按 96px 高显示，超大预览只会白占内存",
                     name, w, h, MAX_PREVIEW_DIMENSION
                 ));
             }
@@ -551,6 +573,12 @@ fn main() {
         }
         if cgap != w.snap_gap {
             notes.push(format!("snap_gap {} → {}", w.snap_gap, cgap));
+        }
+        // 两真归一化（安装端 loader.rs：always_on_top=true ⇒ on_desktop 强制
+        // false——作者只写 always_on_top 时 serde default_true 会补出两真，
+        // 双写同真同样命中；与安装生效值对齐的同款提示哲学）
+        if w.always_on_top && w.on_desktop {
+            notes.push("always_on_top=true ⇒ on_desktop 归一化为 false（两真归一）".to_string());
         }
         if !notes.is_empty() {
             eprintln!(

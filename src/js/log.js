@@ -31,6 +31,8 @@ let pendingLive = null;
 const filters = { info: true, warn: true, error: true, source: 'all' };
 // 已出现的皮肤来源集合：appendLive 据此发现新来源并重建过滤选项
 let knownSources = new Set();
+// 清空水位（clear_app_log 返回的后端 seq 水位）：≤ 此值的迟到条目丢弃
+let clearWater = 0;
 
 let listEl = null;
 let emptyEl = null;
@@ -122,6 +124,9 @@ function nearBottom() {
 }
 
 function appendLive(entry) {
+  // 清空水位及以下的迟到条目（100ms 合批窗内在途的）一律丢弃——否则
+  // 刚清空的日志又被复活（2026-09 全库审查 F6）
+  if (entry.seq <= clearWater) return;
   entries.push(entry);
   if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES);
   if (entry.source !== 'backend' && !knownSources.has(entry.source)) {
@@ -196,12 +201,13 @@ function renderShell() {
     renderAll();
   };
   document.getElementById('log-clear').onclick = async () => {
-    // 清空竞态：await 期间新到的条目不得被 entries=[] 误删（与后端缓冲
-    // 不一致，重开窗口才能看到）——记清空代际，返回后保留更新的条目
-    const clearSeq = entries.length ? entries[entries.length - 1].seq : 0;
+    // 清空代际密闭（2026-09 全库审查 F6）：后端 clear_app_log 返回清空时
+    // 刻的 seq 水位——本地只保留水位以上的条目，且此后水位及以下的迟到
+    // 条目（100ms 合批窗内在途的）由 appendLive 丢弃，前后端不再分歧
     try {
-      await invoke('clear_app_log');
-      entries = entries.filter((e) => e.seq > clearSeq);
+      const water = await invoke('clear_app_log');
+      clearWater = water;
+      entries = entries.filter((e) => e.seq > water);
       knownSources.clear();
       for (const e of entries) knownSources.add(e.source);
       rebuildSourceOptions();

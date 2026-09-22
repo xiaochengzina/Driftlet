@@ -876,7 +876,9 @@ export function t(key, params) {
   let s = MESSAGES[currentLang]?.[key] ?? MESSAGES[DEFAULT_LANG][key] ?? key;
   if (params) {
     for (const [k, v] of Object.entries(params)) {
-      s = s.replaceAll(`{${k}}`, String(v));
+      // 函数式替换：参数值里的 $&/$'/$` 等会被 String.replaceAll 当特殊
+      // 替换模式解释（皮肤名/路径含 $ 序列时文案被讹误）——函数返回值原样落地
+      s = s.replaceAll(`{${k}}`, () => String(v));
     }
   }
   return s;

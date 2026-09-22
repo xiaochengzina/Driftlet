@@ -40,12 +40,27 @@
 //!
 //! Rate-type readings (disk/network bps, GPU usage) keep a persistent
 //! sampler behind a Mutex: the first call primes the baseline and reports 0.
+//!
+//! **线程约定（2026-09 全库审查 A-1 起）**：凡走 `caller_skin` /
+//! `require_perm` 全量扫盘或做文件 IO 的皮肤可调命令一律 `async fn`
+//! （async runtime worker）——扫盘（每皮肤 2 读+2 解析）与 IO 不压主线
+//! 程（文档化 10–30fps 轮询面曾可冻结宿主 UI）。保留同步形态的只有：
+//! ① 不扫盘的廉价通道（skin_console_log / skin_set_menu_items——
+//! strip_prefix 直取不扫盘）；② 窗口操作族（skin_hide / skin_show /
+//! skin_get_window_config / skin_set_window_config / skin_list_skins——
+//! 低频面板驱动，改 async 须先核对窗口操作线程契约，勿顺手改）；
+//! ③ open_external / write_clipboard_text（自带闸流、非轮询面）。
+//!
+//! **诊断报错语言口径（2026-09 全库审查 B-6 定案）**：皮肤 API 的**参数
+//! 校验类诊断一律英文**——受众是皮肤开发者的 DevTools 控制台与日志窗，
+//! 不是宿主 UI（InvalidMenuItems 走 trf 是早期例外，不再扩散）；宿主 UI
+//! 直接呈现的报错（toast/对话框）仍走 `tr`/`trf`。
 
 // 上方模块文档的命令清单刻意按列对齐续行（仅源码阅读、不发布 rustdoc）——
 // 不对齐 clippy 的 doc 列表缩进规则，模块级放行
 #![allow(clippy::doc_overindented_list_items)]
 
-mod fs;
+pub(crate) mod fs;
 mod shell;
 mod system;
 
@@ -305,6 +320,9 @@ static CPU_SYS: Mutex<Option<sysinfo::System>> = Mutex::new(None);
 /// 进程表常驻实例的重建节拍（时刻由首次 get_processes 种下）。sysinfo
 /// 只在 refresh 时清死进程，长跑中进程对象/字符串元数据随进程增减慢慢
 /// 滞留，分配器也不主动归还——到期 take 掉整个实例重建，内存归零。
+/// 副作用（2026-09 全库审查 B-9 记录在案）：重建后 sysinfo 需两次刷新
+/// 才有真实差值——重建当次 get_cpu_info/get_processes 各出现一次零读数
+/// 尖峰（每 10 分钟一次，与「首调=0 基线」约定同型，属刻意取舍）。
 static CPU_SYS_BORN: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 const CPU_SYS_REBUILD_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -431,7 +449,10 @@ pub struct MemoryInfo {
 }
 
 #[tauri::command]
-pub fn get_memory_info(app: AppHandle, window: tauri::WebviewWindow) -> Result<MemoryInfo, String> {
+pub async fn get_memory_info(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<MemoryInfo, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_SYS_INFO)?;
     let mut guard = CPU_SYS.lock().unwrap_or_else(|e| e.into_inner());
@@ -468,8 +489,16 @@ fn commit_group() -> Option<MemoryGroup> {
 
 // ─── Disks ───
 
+/// 采样器设备清单重建节流（2026-09 全库审查 A-2，勿回归）：sysinfo 的
+/// `refresh()` 只刷数据——**增删设备不感知**（官方文档明示 "use
+/// refresh_list instead"）——U 盘/VPN 网卡在首调后永久不可见。但
+/// refresh_list 重置速率基线（重建后首拍速率归 0，与「首调=0 基线」
+/// 约定同型，可接受），故按节拍到点才重列，每调仍 refresh。
+const DEVICE_LIST_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+
 struct DiskSampler {
     disks: sysinfo::Disks,
+    last_list: Instant,
 }
 
 static DISK_SAMPLER: Mutex<Option<DiskSampler>> = Mutex::new(None);
@@ -501,8 +530,14 @@ pub async fn get_disks_info(
     let mut guard = DISK_SAMPLER.lock().unwrap_or_else(|e| e.into_inner());
     let sampler = guard.get_or_insert_with(|| DiskSampler {
         disks: sysinfo::Disks::new_with_refreshed_list(),
+        last_list: Instant::now(),
     });
-    sampler.disks.refresh();
+    if sampler.last_list.elapsed() >= DEVICE_LIST_REFRESH {
+        sampler.disks.refresh_list();
+        sampler.last_list = Instant::now();
+    } else {
+        sampler.disks.refresh();
+    }
 
     Ok(sampler
         .disks
@@ -604,7 +639,7 @@ pub struct DiskSpace {
 /// Space of the volume holding `path` ("C:", "D:\\data", ...).  The disk
 /// whose mount point is the longest prefix of the probe wins.
 #[tauri::command]
-pub fn get_disk_space(
+pub async fn get_disk_space(
     app: AppHandle,
     window: tauri::WebviewWindow,
     path: String,
@@ -658,6 +693,7 @@ pub fn get_disk_space(
 struct NetSampler {
     nets: sysinfo::Networks,
     last: Instant,
+    last_list: Instant,
     primed: bool,
 }
 
@@ -681,7 +717,7 @@ pub struct NetworkInfo {
 }
 
 #[tauri::command]
-pub fn get_network_info(
+pub async fn get_network_info(
     app: AppHandle,
     window: tauri::WebviewWindow,
 ) -> Result<NetworkInfo, String> {
@@ -691,11 +727,19 @@ pub fn get_network_info(
     let sampler = guard.get_or_insert_with(|| NetSampler {
         nets: sysinfo::Networks::new_with_refreshed_list(),
         last: Instant::now(),
+        last_list: Instant::now(),
         primed: false,
     });
 
     let elapsed = sampler.last.elapsed().as_secs_f64().max(1e-6);
-    sampler.nets.refresh();
+    if sampler.last_list.elapsed() >= DEVICE_LIST_REFRESH {
+        // 见 DEVICE_LIST_REFRESH 头注：重列感知增删设备，速率基线随之重置
+        sampler.nets.refresh_list();
+        sampler.last_list = Instant::now();
+        sampler.primed = false;
+    } else {
+        sampler.nets.refresh();
+    }
 
     let primed = sampler.primed;
     let mut local_ips: Vec<String> = Vec::new();
@@ -770,7 +814,7 @@ pub async fn get_gpu_info(
 // ─── Audio spectrum (Windows; 环回读取归 media 低危，麦克风归 mic 中危) ───
 
 #[tauri::command]
-pub fn get_audio_spectrum(
+pub async fn get_audio_spectrum(
     app: AppHandle,
     window: tauri::WebviewWindow,
     bands: Option<usize>,
@@ -792,7 +836,7 @@ pub fn get_audio_spectrum(
 
 /// Microphone spectrum (permission: mic) — same shape as get_audio_spectrum.
 #[tauri::command]
-pub fn get_mic_spectrum(
+pub async fn get_mic_spectrum(
     app: AppHandle,
     window: tauri::WebviewWindow,
     bands: Option<usize>,
@@ -815,7 +859,7 @@ pub fn get_mic_spectrum(
 // ─── Status probes: battery / idle / foreground / monitors（sys_info 低危）───
 
 #[tauri::command]
-pub fn get_battery_info(
+pub async fn get_battery_info(
     app: AppHandle,
     window: tauri::WebviewWindow,
 ) -> Result<BatteryInfo, String> {
@@ -833,7 +877,7 @@ pub fn get_battery_info(
 
 /// Milliseconds since the last keyboard/mouse input.
 #[tauri::command]
-pub fn get_idle_time(app: AppHandle, window: tauri::WebviewWindow) -> Result<u64, String> {
+pub async fn get_idle_time(app: AppHandle, window: tauri::WebviewWindow) -> Result<u64, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_SYS_INFO)?;
     #[cfg(target_os = "windows")]
@@ -848,7 +892,7 @@ pub fn get_idle_time(app: AppHandle, window: tauri::WebviewWindow) -> Result<u64
 
 /// Currently focused window; null in the rare case there is none.
 #[tauri::command]
-pub fn get_foreground_window_info(
+pub async fn get_foreground_window_info(
     app: AppHandle,
     window: tauri::WebviewWindow,
 ) -> Result<Option<ForegroundWindowInfo>, String> {
@@ -865,7 +909,7 @@ pub fn get_foreground_window_info(
 }
 
 #[tauri::command]
-pub fn get_monitors(
+pub async fn get_monitors(
     app: AppHandle,
     window: tauri::WebviewWindow,
 ) -> Result<Vec<MonitorInfo>, String> {
@@ -886,7 +930,10 @@ pub fn get_monitors(
 /// 归 sys_info 低危（与同组只读探针同闸）。系统主题变化不做
 /// 推送——皮肤在需要时调用，或配合定时轮询/窗口可见事件刷新。
 #[tauri::command]
-pub fn get_system_theme(app: AppHandle, window: tauri::WebviewWindow) -> Result<String, String> {
+pub async fn get_system_theme(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<String, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_SYS_INFO)?;
     #[cfg(target_os = "windows")]
@@ -927,7 +974,7 @@ pub async fn skin_read_file(
 }
 
 #[tauri::command]
-pub fn skin_write_file(
+pub async fn skin_write_file(
     app: AppHandle,
     window: tauri::WebviewWindow,
     path: String,
@@ -941,7 +988,7 @@ pub fn skin_write_file(
 }
 
 #[tauri::command]
-pub fn skin_list_dir(
+pub async fn skin_list_dir(
     app: AppHandle,
     window: tauri::WebviewWindow,
     path: Option<String>,
@@ -953,7 +1000,7 @@ pub fn skin_list_dir(
 }
 
 #[tauri::command]
-pub fn skin_delete_file(
+pub async fn skin_delete_file(
     app: AppHandle,
     window: tauri::WebviewWindow,
     path: String,
@@ -1085,7 +1132,7 @@ pub fn skin_set_menu_items(
 /// declaration: reading these values is already free (baked into the
 /// bridge), and the write cannot leave the skin's own folder.
 #[tauri::command]
-pub fn skin_set_setting(
+pub async fn skin_set_setting(
     app: AppHandle,
     window: tauri::WebviewWindow,
     key: String,
@@ -1156,7 +1203,7 @@ pub fn skin_set_setting(
 /// 身份识别：消息只进本机内存环形缓冲，无权限声明。level 只认
 /// "warn"/"error"，缺省 info；source 自动带皮肤 id，便于开发者定位归属。
 #[tauri::command]
-pub fn skin_log(
+pub async fn skin_log(
     app: AppHandle,
     window: tauri::WebviewWindow,
     level: Option<String>,
@@ -1164,6 +1211,11 @@ pub fn skin_log(
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let skin = caller_skin(&state, &window)?;
+    // 日志洪峰闸（skin_rate_ok 头注有形态依据）：每皮肤 30/s——环缓 1000
+    // 条被瞬间冲空会掩盖真实日志（排障失明）
+    if !skin_rate_ok("log", &skin.id, 30) {
+        return Err("log rate limit exceeded (30 per second per skin)".into());
+    }
     crate::app_log::push(
         crate::app_log::LogLevel::from_level_str(level.as_deref()),
         format!("skin:{}", skin.id),
@@ -1195,6 +1247,11 @@ pub fn skin_console_log(
     let Some(skin_id) = window.label().strip_prefix("skin-").map(str::to_string) else {
         return Err(tr(&lang, Key::NotASkinWindow).to_string());
     };
+    // 批次洪峰闸（skin_rate_ok 头注有形态依据）：每皮肤 10 批/s——桥按
+    // 250ms 自然批率（4/s）远低于此；超限报错由桥 .catch 静默吞掉，不打扰
+    if !skin_rate_ok("console", &skin_id, 10) {
+        return Err("console-log rate limit exceeded (10 batches per second per skin)".into());
+    }
     // 每批条数兜底截断：桥接侧已有 flush 上限，这里防绕过桥直接调的失控皮肤
     for entry in entries.into_iter().take(60) {
         crate::app_log::push(
@@ -1209,7 +1266,7 @@ pub fn skin_console_log(
 // ─── Registry read (permission: registry, Windows) ───
 
 #[tauri::command]
-pub fn read_registry_value(
+pub async fn read_registry_value(
     app: AppHandle,
     window: tauri::WebviewWindow,
     root: String,
@@ -1254,7 +1311,10 @@ pub async fn run_command(
 // ─── OS / processes（sys_info 低危，只读）───
 
 #[tauri::command]
-pub fn get_os_info(app: AppHandle, window: tauri::WebviewWindow) -> Result<system::OsInfo, String> {
+pub async fn get_os_info(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<system::OsInfo, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_SYS_INFO)?;
     Ok(system::os_info())
@@ -1296,7 +1356,10 @@ pub async fn get_processes(
 // ─── Volume (Windows; get 读取与 set/mute 控制同属 media 低危) ───
 
 #[tauri::command]
-pub fn get_volume(app: AppHandle, window: tauri::WebviewWindow) -> Result<VolumeInfo, String> {
+pub async fn get_volume(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<VolumeInfo, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_MEDIA)?;
     #[cfg(target_os = "windows")]
@@ -1311,7 +1374,7 @@ pub fn get_volume(app: AppHandle, window: tauri::WebviewWindow) -> Result<Volume
 }
 
 #[tauri::command]
-pub fn set_volume(
+pub async fn set_volume(
     app: AppHandle,
     window: tauri::WebviewWindow,
     volume_pct: f32,
@@ -1331,7 +1394,11 @@ pub fn set_volume(
 }
 
 #[tauri::command]
-pub fn set_mute(app: AppHandle, window: tauri::WebviewWindow, muted: bool) -> Result<(), String> {
+pub async fn set_mute(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    muted: bool,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_MEDIA)?;
@@ -1434,7 +1501,10 @@ pub async fn media_seek(
 // ─── Clipboard (permission: clipboard) ───
 
 #[tauri::command]
-pub fn read_clipboard_text(app: AppHandle, window: tauri::WebviewWindow) -> Result<String, String> {
+pub async fn read_clipboard_text(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<String, String> {
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_CLIPBOARD)?;
@@ -1576,7 +1646,11 @@ pub async fn show_notification(
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let lang = state.lang();
-    require_perm(&state, &window, PERM_NOTIFY)?;
+    let (skin_id, _) = require_perm(&state, &window, PERM_NOTIFY)?;
+    // toast 洪峰闸（skin_rate_ok 头注有形态依据）：每皮肤 5/s
+    if !skin_rate_ok("notify", &skin_id, 5) {
+        return Err("notification rate limit exceeded (5 per second per skin)".into());
+    }
     #[cfg(target_os = "windows")]
     {
         // COM + 写盘 IO 不堵 async worker（同步版曾在主线程 IPC 上下文
@@ -1880,7 +1954,7 @@ pub async fn skin_read_any_file(
 }
 
 #[tauri::command]
-pub fn skin_write_any_file(
+pub async fn skin_write_any_file(
     app: AppHandle,
     window: tauri::WebviewWindow,
     path: String,
@@ -1910,13 +1984,14 @@ pub fn skin_write_any_file(
     if let Some(parent) = p.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&p, bytes).map_err(|e| e.to_string())
+    // 原子写（与沙箱版同一助手——直写崩一次整文件损坏，2026-09 全库审查 B-1）
+    fs::atomic_write(&p, &bytes).map_err(|e| e.to_string())
 }
 
 /// 列任意目录（与沙箱版 skin_list_dir 同款 DirEntry 结构；目录项排前、
 /// 名称小写排序）。
 #[tauri::command]
-pub fn skin_list_any_dir(
+pub async fn skin_list_any_dir(
     app: AppHandle,
     window: tauri::WebviewWindow,
     path: String,
@@ -1929,9 +2004,13 @@ pub fn skin_list_any_dir(
         return Err(format!("not a directory: {}", path));
     }
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(&p).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let md = entry.metadata().map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(&p).map_err(|e| e.to_string())?.flatten() {
+        // metadata 拿不到的项（并发删除/权限异常）跳过——与沙箱版 list_dir
+        // 同一语义：编造 is_dir/size 会把目录呈现成 0 字节文件（2026-09 全
+        // 库审查 B-2：此处曾单条目失败即整次 abort）
+        let Ok(md) = entry.metadata() else {
+            continue;
+        };
         out.push(fs::DirEntry {
             name: entry.file_name().to_string_lossy().into_owned(),
             is_dir: md.is_dir(),
@@ -1948,7 +2027,7 @@ pub fn skin_list_any_dir(
 
 /// 建任意目录（含多级，已存在视为成功）。
 #[tauri::command]
-pub fn skin_create_any_dir(
+pub async fn skin_create_any_dir(
     app: AppHandle,
     window: tauri::WebviewWindow,
     path: String,
@@ -1964,7 +2043,7 @@ pub fn skin_create_any_dir(
 /// recursive: true（防一条命令误删一片——写权限同层但删除不可逆，
 /// 多要一个开关）。
 #[tauri::command]
-pub fn skin_delete_any_path(
+pub async fn skin_delete_any_path(
     app: AppHandle,
     window: tauri::WebviewWindow,
     path: String,
@@ -2484,6 +2563,11 @@ fn headers_for_hop(
         .collect()
 }
 
+/// http_request 请求体上限（解码后字节）：响应侧有 4MB 上限而请求侧此
+/// 前无闸——network 皮肤可提交超大 body 致宿主 worker 瞬时大分配
+///（2026-09 全库审查 B-3，与响应同族资源闸）。
+const HTTP_BODY_MAX: usize = 16 * 1024 * 1024;
+
 // 签名即皮肤 API 契约（入参 = 指南文档化的 invoke 参数表），不能收拢进 struct——
 // 收拢 = 破坏性变更，故允许超参
 #[allow(clippy::too_many_arguments)]
@@ -2535,17 +2619,37 @@ pub async fn http_request(
         })
         .collect();
     let binary = binary.unwrap_or(false);
-    // binary: 请求体是 base64；文本：原样 UTF-8 发送
+    // binary: 请求体是 base64；文本：原样 UTF-8 发送。上限见 HTTP_BODY_MAX
+    // 头注——base64 展开前先按编码长度预拦（解码 ≈ 3/4），免超大分配
     let body_bytes = match (body, binary) {
         (Some(b), true) => {
+            if b.len() > HTTP_BODY_MAX / 3 * 4 + 4 {
+                return Err(format!(
+                    "request body too large (max {} bytes after base64 decode)",
+                    HTTP_BODY_MAX
+                ));
+            }
             use base64::Engine;
-            Some(
-                base64::engine::general_purpose::STANDARD
-                    .decode(b)
-                    .map_err(|e| format!("request body is not valid base64: {}", e))?,
-            )
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b)
+                .map_err(|e| format!("request body is not valid base64: {}", e))?;
+            if bytes.len() > HTTP_BODY_MAX {
+                return Err(format!(
+                    "request body too large (max {} bytes)",
+                    HTTP_BODY_MAX
+                ));
+            }
+            Some(bytes)
         }
-        (Some(b), false) => Some(b.into_bytes()),
+        (Some(b), false) => {
+            if b.len() > HTTP_BODY_MAX {
+                return Err(format!(
+                    "request body too large (max {} bytes)",
+                    HTTP_BODY_MAX
+                ));
+            }
+            Some(b.into_bytes())
+        }
         (None, _) => None,
     };
 
@@ -2652,8 +2756,35 @@ pub async fn http_request(
 // 皮肤自行选择监听，不读写任何宿主状态，故免权限（与 skin_log 同属本机
 // 内存面）。channel 1–64 字符；payload 序列化后上限 16KB 防滥用。
 
+/// skin_broadcast 的逐皮肤速率：滑动窗口 1s 内每皮肤最多这么多次。
+const BROADCAST_RATE_LIMIT: usize = 30;
+
+/// 逐皮肤频率闸的共用实现（滑动窗口 1s，key = "通道:皮肤id"）。免权限/
+/// 低权限通道的洪峰形态统一在这里计数（2026-09 全库审查 B-5，勿回归：
+/// 洪峰形态 = 调用频率 × 单次成本 × 波及面——toast 洪峰是可见打扰、日
+/// 志环 1000 条被冲空是排障失明、eval 洪峰打兄弟渲染进程）。窗口内超
+/// 量返回 false 不记录（窗口滑出自然放行）。
+static SKIN_RATE: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Vec<Instant>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+fn skin_rate_ok(channel: &str, caller_id: &str, per_sec: usize) -> bool {
+    skin_rate_ok_at(channel, caller_id, per_sec, Instant::now())
+}
+
+/// `now` 参数化（供单测驱动合成时间，同 window/recovery.rs 的 `_at` 模式）
+fn skin_rate_ok_at(channel: &str, caller_id: &str, per_sec: usize, now: Instant) -> bool {
+    let mut map = SKIN_RATE.lock().unwrap_or_else(|e| e.into_inner());
+    let hits = map.entry(format!("{}:{}", channel, caller_id)).or_default();
+    hits.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(1));
+    if hits.len() >= per_sec {
+        return false;
+    }
+    hits.push(now);
+    true
+}
+
 #[tauri::command]
-pub fn skin_broadcast(
+pub async fn skin_broadcast(
     app: AppHandle,
     window: tauri::WebviewWindow,
     channel: String,
@@ -2668,6 +2799,12 @@ pub fn skin_broadcast(
     let payload_json = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
     if payload_json.len() > 16 * 1024 {
         return Err("payload too large (max 16KB)".into());
+    }
+    if !skin_rate_ok("broadcast", &caller_id, BROADCAST_RATE_LIMIT) {
+        return Err(format!(
+            "broadcast rate limit exceeded ({} per second per skin)",
+            BROADCAST_RATE_LIMIT
+        ));
     }
     let detail = serde_json::json!({
         "channel": channel,
@@ -3171,5 +3308,34 @@ mod tests {
         for w in workers {
             let _ = w.join();
         }
+    }
+
+    /// 2026-09 全库审查 B-5：逐皮肤频率闸的窗口语义——限内放行、超限拒
+    /// 绝、通道与皮肤互相隔离、窗口滑出自然放行（唯一 key 隔离静态表）。
+    #[test]
+    fn skin_rate_limit_windows_isolation_and_slide() {
+        let t0 = std::time::Instant::now();
+        let (ch, id) = ("test-rate-slide", "skin-a");
+        for i in 0..3 {
+            assert!(
+                super::skin_rate_ok_at(ch, id, 3, t0 + std::time::Duration::from_millis(i * 10)),
+                "attempt {} within limit",
+                i + 1
+            );
+        }
+        assert!(
+            !super::skin_rate_ok_at(ch, id, 3, t0 + std::time::Duration::from_millis(40)),
+            "4th within the window must be rejected"
+        );
+        // 不同通道互不影响；不同 id 互不影响
+        assert!(super::skin_rate_ok_at("test-rate-slide-other", id, 3, t0));
+        assert!(super::skin_rate_ok_at(ch, "skin-b", 3, t0));
+        // 窗口滑出后自然放行
+        assert!(super::skin_rate_ok_at(
+            ch,
+            id,
+            3,
+            t0 + std::time::Duration::from_secs(2)
+        ));
     }
 }

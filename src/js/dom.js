@@ -27,16 +27,18 @@ export function escAttr(str) {
 // 界面语言优先取对应语言字段，缺失（undefined 或空串）回退另一语言——
 // 单语言皮肤（只填一种语言）在中/英界面下都显示创作者提供的那种语言；
 // 两个都填 = 双语皮肤随界面切换。任何字段组合都合法，无声明开关。
-export function dispName(info) {
-  const zh = info?.name_zh || '';
-  const en = info?.name_en || '';
+// 底层选取规则单点（2026-09 全库审查 S-2：skin-editor 的 schema 文案选取
+// 曾同规则两处实现——dispName/dispDesc 与 schema 侧三方共用此函数）
+export function pickLocalized(en, zh) {
   return getLang() === 'en' ? (en || zh) : (zh || en);
 }
 
+export function dispName(info) {
+  return pickLocalized(info?.name_en || '', info?.name_zh || '');
+}
+
 export function dispDesc(info) {
-  const zh = info?.description_zh || '';
-  const en = info?.description_en || '';
-  return getLang() === 'en' ? (en || zh) : (zh || en);
+  return pickLocalized(info?.description_en || '', info?.description_zh || '');
 }
 
 /**

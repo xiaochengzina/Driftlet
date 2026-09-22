@@ -250,14 +250,7 @@ pub fn write_file(
     // 原子写（tmp + rename，与 config 保存同范式）：崩溃中写不得留下半文件
     // ——timer-state.json 周期写、weather-cache.json、user-bg.jpg 都走这里
     //（审查发现：直写崩一次整文件损坏）
-    let tmp = p.with_file_name(format!(
-        "{}.tmp",
-        p.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    ));
-    std::fs::write(&tmp, &bytes).map_err(|_| trf(lang, Key::InvalidPath, &[rel]))?;
-    std::fs::rename(&tmp, &p).map_err(|_| trf(lang, Key::InvalidPath, &[rel]))?;
+    atomic_write(&p, &bytes).map_err(|_| trf(lang, Key::InvalidPath, &[rel]))?;
     // 登记自写：hotreload 不把皮肤自己的保存当成外部改动而触发热重载
     // （hotreload 模块仅 debug 构建存在，release 需同步 cfg 掉）
     #[cfg(debug_assertions)]
@@ -283,6 +276,29 @@ pub fn list_dir(base: &Path, rel: &str, lang: &str) -> Result<Vec<DirEntry>, Str
     }
     out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
     Ok(out)
+}
+
+/// 原子写（tmp + rename，与 config 保存同范式）：崩溃中写不得留下半文件
+/// ——timer-state.json 周期写、weather-cache.json、user-bg.jpg 都走这里
+///（审查发现：直写崩一次整文件损坏）。沙箱版与 any-path 版共用此一处
+///（2026-09 全库审查 B-1：any-path 版曾直写非原子）。tmp 与目标恒同目录
+/// ——Windows rename 替换语义下文件 ACL 以 tmp 为准，跨卷才重新继承，同
+/// 目录无 ACL 漂移。失败时尽力清 tmp 不留残渣。
+pub(crate) fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_file_name(format!(
+        "{}.tmp",
+        path.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    ));
+    let r = (|| {
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(&tmp, path)
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
 }
 
 pub fn delete_file(base: &Path, rel: &str, lang: &str) -> Result<(), String> {

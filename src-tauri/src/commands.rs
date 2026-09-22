@@ -1176,6 +1176,11 @@ pub(crate) fn validate_custom_setting(
 ) -> Result<serde_json::Value, String> {
     use crate::skin::types::SkinSettingKind;
     use serde_json::Value;
+    // 列表类设置的内部上限（刻意不暴露给用户：条数到顶添加按钮直接消失、
+    // 超长项静默截断）——tasklist/todolist/datetasklist 三分支共用（2026-09
+    // 全库审查 S-3：原三分支各自重复定义，提到 match 外一处）
+    const MAX_TASKS: usize = 500;
+    const MAX_ITEM_LEN: usize = 200;
     match def.kind {
         SkinSettingKind::Boolean => value
             .as_bool()
@@ -1307,11 +1312,6 @@ pub(crate) fn validate_custom_setting(
             Ok(serde_json::json!({"start": start, "end": end}))
         }
         SkinSettingKind::TaskList => {
-            // Internal caps — intentionally not surfaced to users: the add
-            // button simply disappears at 500 items, overlong items and
-            // overflow entries are silently truncated.
-            const MAX_TASKS: usize = 500;
-            const MAX_ITEM_LEN: usize = 200;
             let arr = value
                 .as_array()
                 .ok_or_else(|| trf(lang, Key::SettingNeedsArray, &[def.key.as_str()]))?;
@@ -1326,8 +1326,6 @@ pub(crate) fn validate_custom_setting(
         }
         SkinSettingKind::TodoList => {
             // Same silent caps as TaskList
-            const MAX_TASKS: usize = 500;
-            const MAX_ITEM_LEN: usize = 200;
             let arr = value
                 .as_array()
                 .ok_or_else(|| trf(lang, Key::SettingNeedsArray, &[def.key.as_str()]))?;
@@ -1350,8 +1348,6 @@ pub(crate) fn validate_custom_setting(
         }
         SkinSettingKind::DateTaskList => {
             // Same silent caps as TaskList
-            const MAX_TASKS: usize = 500;
-            const MAX_ITEM_LEN: usize = 200;
             let arr = value
                 .as_array()
                 .ok_or_else(|| trf(lang, Key::SettingNeedsArray, &[def.key.as_str()]))?;
@@ -1583,16 +1579,15 @@ pub async fn show_skin_context_menu(
     match choice {
         factory::SKIN_MENU_OPEN_CONFIG => {
             // Surface the manager and tell it to open this skin's config page.
-            // 管理器可能刚销毁（关窗即销毁）：重建后页面尚在启动，emit 会丢——
-            // 暂存待选皮肤 id，前端启动时幂等拉取（pending_package 同款约定）
-            let needs_recreate = app.get_webview_window("main").is_none();
+            // 暂存待选皮肤 id（**无条件**——「窗口存在」不等于「前端就绪」：
+            // 管理器独立唤回后 init ~1s 内的事件同样落空，2026-09 全库审查
+            // A-4）；前端事件路径会先消费暂存再按事件载荷执行，双通道并存
+            // 不冲突（pending_package 同款约定）
+            *app.state::<AppState>()
+                .pending_open_config
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(skin_id.clone());
             crate::tray::show_manager_window(&app);
-            if needs_recreate {
-                *app.state::<AppState>()
-                    .pending_open_config
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = Some(skin_id.clone());
-            }
             app.emit_to("main", "open-skin-config", &skin_id)
                 .map_err(|e| e.to_string())?;
         }
@@ -4013,12 +4008,12 @@ pub fn get_app_log(window: tauri::WebviewWindow) -> Result<Vec<crate::app_log::L
     Ok(crate::app_log::entries())
 }
 
-/// 清空后端环形缓冲（前端同步清空本地渲染）。
+/// 清空后端环形缓冲（前端按返回的 seq 水位保留更晚的条目——水位及以
+/// 下的迟到条目由前端丢弃，见 app_log::clear_with_watermark）。
 #[tauri::command]
-pub fn clear_app_log(window: tauri::WebviewWindow) -> Result<(), String> {
+pub fn clear_app_log(window: tauri::WebviewWindow) -> Result<u64, String> {
     require_log_window(&window)?;
-    crate::app_log::clear();
-    Ok(())
+    Ok(crate::app_log::clear_with_watermark())
 }
 
 #[cfg(test)]

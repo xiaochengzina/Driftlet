@@ -774,7 +774,7 @@ body.hover-ok .skin-card.selected:hover {
 }
 
 /* 占位图标：着 accent 色 45% 不透明度（规格见设计规范 §6），图标本体
-   24px——112px 高画布上 20px 读感过小（无头截图复核上调） */
+   24px——96px 高画布上 20px 读感过小（无头截图复核上调） */
 .skin-preview-placeholder {
   position: absolute;
   inset: 0;

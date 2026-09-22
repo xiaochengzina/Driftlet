@@ -144,6 +144,17 @@ pub fn clear() {
     BUF.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
+/// 清空并返回 seq 水位（日志窗「清空代际密闭」用，2026-09 全库审查 F6）：
+/// 水位在清缓冲**之前**取——这样「push 先于水位」必被清掉、「push 晚于
+/// 水位」必保留，前后端两侧口径严格一致（先清后读则把「清与读之间
+/// push 的幸存条目」也包进水位，前端会误删后端仍保留的条目）。
+/// SEQ 不回退（seq 单调语义不变）。
+pub fn clear_with_watermark() -> u64 {
+    let water = SEQ.load(Ordering::Relaxed);
+    clear();
+    water
+}
+
 // ─── log crate 对接 ───
 
 struct DriftletLogger;

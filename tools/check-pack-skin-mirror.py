@@ -200,6 +200,13 @@ if a is None:  # loader 里的上限可能换个写法/位置——允许从 loa
     a = 1024 * 1024 if m else None
 check("MAX_MANIFEST_BYTES 一致", a == b and b is not None, f"安装端 {a} vs pack-skin {b}")
 
+# ─── 4a'. settings 声明校验镜像（types.rs/loader.rs ↔ main.rs，2026-09 审查 B-7/B-8 补） ───
+a, b = const_value(TYPES, "MAX_SETTINGS_COUNT"), const_value(MIRROR, "MAX_SETTINGS_COUNT")
+check("MAX_SETTINGS_COUNT 一致", a == b and a is not None, f"安装端 {a} vs pack-skin {b}")
+check("settings 校验镜像：条数上限 + 重复 key 双侧存在",
+      "MAX_SETTINGS_COUNT" in LOADER and "duplicate setting key" in LOADER
+      and "MAX_SETTINGS_COUNT" in MIRROR and "重复的 key" in MIRROR)
+
 # ─── 4b. 打包 skip 清单（package.rs create_package ↔ pack-skin collect）───
 def const_str_array(text, name):
     m = re.search(rf"const {name}:\s*\[&str;\s*\d+\]\s*=\s*\[(.*?)\];", text, re.S)
@@ -212,6 +219,19 @@ for cname in ["SKIP_FILES", "SKIP_DIRS"]:
     a, b = const_str_array(PACKAGE, cname), const_str_array(MIRROR, cname)
     check(f"{cname} 清单一致（create_package ↔ pack-skin collect）",
           a is not None and a == b, f"安装端 {a} vs pack-skin {b}")
+
+# ─── 4b'. 预览图镜像（package.rs ↔ main.rs，2026-09 审查 B-8 补） ───
+a, b = const_value(PACKAGE, "MAX_PREVIEW_DIMENSION"), const_value(MIRROR, "MAX_PREVIEW_DIMENSION")
+check("MAX_PREVIEW_DIMENSION 一致", a == b and a is not None, f"安装端 {a} vs pack-skin {b}")
+a, b = const_str_array(PACKAGE, "PREVIEW_FILE_NAMES"), const_str_array(MIRROR, "PREVIEW_FILE_NAMES")
+check("PREVIEW_FILE_NAMES 清单一致", a is not None and a == b, f"安装端 {a} vs pack-skin {b}")
+for fname in ["image_dimensions", "png_dimensions", "jpeg_dimensions"]:
+    a, b = fn_tokens(PACKAGE, fname), fn_tokens(MIRROR, fname)
+    check(f"{fname} 逐字一致", a == b and a is not None, "函数体 token 流不一致")
+# 两真归一化：安装端归一化（loader）↔ pack-skin 提示块同款提示
+check("两真归一化提示镜像（always_on_top ⇒ on_desktop=false）",
+      "manifest.window.on_desktop = false" in LOADER
+      and "on_desktop 归一化为 false" in MIRROR)
 
 # ─── 5. 校验函数逐字对拍（loader.rs ↔ main.rs） ───
 for fname in ["validate_skin_id", "is_reserved_device_name", "is_valid_entry_name"]:

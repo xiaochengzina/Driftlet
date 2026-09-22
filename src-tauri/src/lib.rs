@@ -254,6 +254,16 @@ pub fn run() {
             let skins = loader::scan_skins_directory(&skins_dir);
             log::info!("Found {} skins in {:?}", skins.len(), skins_dir);
 
+            // 「有 skin.json 但解析失败」文件夹的豁免清单（loader 头注有完整
+            // 依据：manifest 暂时损坏 ≠ 皮肤不存在）——迁移与 prune 共用
+            let unparseable_exempt = loader::unparseable_manifest_fallback_ids(&skins_dir);
+            if !unparseable_exempt.is_empty() {
+                log::error!(
+                    "skins with unparseable skin.json (their config entries are kept): {:?}",
+                    unparseable_exempt
+                );
+            }
+
             // v1→v2 迁移：皮肤设置页用户值从 config.json 的
             // skin_settings[id].custom 迁到各皮肤文件夹的 settings.json。
             // 必须在 load_config 之前跑，之后读入的配置即无 custom 键。
@@ -263,6 +273,7 @@ pub fn run() {
                     .iter()
                     .map(|s| (s.id.clone(), s.directory.clone()))
                     .collect::<Vec<_>>(),
+                &unparseable_exempt,
             );
 
             // Load config
@@ -288,7 +299,8 @@ pub fn run() {
             // Prune persisted entries for skins that no longer exist on disk
             // (folder deleted outside the app, or the author changed the id).
             {
-                let removed = config::prune_stale_entries(&mut app_config, &skins);
+                let removed =
+                    config::prune_stale_entries(&mut app_config, &skins, &unparseable_exempt);
                 if removed > 0 {
                     log::info!("Pruned {} config entries of missing skins", removed);
                     if let Err(e) = config::save_config(&config_dir, &app_config) {
