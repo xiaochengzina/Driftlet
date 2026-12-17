@@ -147,7 +147,7 @@ export default class FocusPanel {
     this.overlay = overlay;
     this._unbindEsc = bindEsc(() => this.close());
     closeOnMaskClick(overlay, () => this.close());
-    $('.panel-close', overlay).onclick = () => this.close();
+    $button('.panel-close', overlay).onclick = () => this.close();
 
     // 进入/退出主按钮（忙态防连点；toast 走 app.js 的事件监听单通道）
     const toggleBtn = $button('#focus-toggle', overlay);
@@ -201,7 +201,7 @@ export default class FocusPanel {
 
     // 全局快捷键录制（dom.js 共享件；专注模式开关的快捷键——设置页原席位
     // 已迁此。录制期间按下当前热键仍会真实触发一次模式切换，已知小怪癖）
-    const hotkeyBtn = $('#focus-hotkey', overlay);
+    const hotkeyBtn = $button('#focus-hotkey', overlay);
     const saveHotkey = async (combo) => {
       try {
         await API.setHotkey(combo);

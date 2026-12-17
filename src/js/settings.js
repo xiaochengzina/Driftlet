@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * settings.js — 设置面板（页签布局，与皮肤编辑器 cfg-tabs 同一套视觉：
  *               通用[自启动/更新检测/标题栏警告标识] + 外观[主题/语言] + 高级[备份/日志/开发模式]）
@@ -6,7 +7,7 @@
 import API from './api.js';
 import showToast from './toast.js';
 import { t, getLang, applyLang } from './i18n.js';
-import { esc, escAttr, confirmDialog, dispName } from './dom.js';
+import { esc, escAttr, confirmDialog, dispName, $, $$, $input, $button, inputOf } from './dom.js';
 import { renderPermChipsHTML } from './perms.js';
 
 // 当前打开的设置面板实例（供语言切换后原地重绘；关闭时清空）
@@ -192,85 +193,85 @@ export default class Settings {
     document.body.appendChild(overlay);
 
     // 页签切换（与皮肤编辑器 cfg-tabs 同一模式：按钮 active + 页 display）
-    overlay.querySelectorAll('.cfg-tab').forEach(btn => {
+    $$('.cfg-tab', overlay).forEach(btn => {
       btn.onclick = () => {
         this.activeTab = btn.dataset.tab;
-        overlay.querySelectorAll('.cfg-tab').forEach(b => b.classList.toggle('active', b === btn));
-        overlay.querySelectorAll('.settings-page').forEach(page => {
+        $$('.cfg-tab', overlay).forEach(b => b.classList.toggle('active', b === btn));
+        $$('.settings-page', overlay).forEach(page => {
           page.style.display = page.dataset.page === this.activeTab ? '' : 'none';
         });
       };
     });
 
     // Auto-start toggle
-    overlay.querySelector('#cfg-autostart').onchange = async (e) => {
-      const on = e.target.checked;
+    $input('#cfg-autostart', overlay).onchange = async (e) => {
+      const on = inputOf(e).checked;
       try {
         await API.setAutostart(on);
         showToast(on ? t('settings.autostartOn') : t('settings.autostartOff'), on ? 'success' : 'info');
       } catch (err) {
         // 保存失败回滚勾选态（对齐皮肤编辑器开关的回滚语义）
-        e.target.checked = !on;
+        inputOf(e).checked = !on;
         showToast(t('common.setFailed') + String(err), 'error');
       }
     };
 
     // 更新检测开关（仅持久化；下次启动生效）
-    overlay.querySelector('#cfg-updatecheck').onchange = async (e) => {
-      const on = e.target.checked;
+    $input('#cfg-updatecheck', overlay).onchange = async (e) => {
+      const on = inputOf(e).checked;
       try {
         await API.setUpdateCheck(on);
         showToast(on ? t('settings.updateCheckOn') : t('settings.updateCheckOff'), on ? 'success' : 'info');
       } catch (err) {
         // 保存失败回滚勾选态（对齐皮肤编辑器开关的回滚语义）
-        e.target.checked = !on;
+        inputOf(e).checked = !on;
         showToast(t('common.setFailed') + String(err), 'error');
       }
     };
 
     // 标题栏警告徽标开关（持久化 + 即时重绘：通知 app.js 重取检测态渲染）
-    overlay.querySelector('#cfg-tbwarnings').onchange = async (e) => {
-      const on = e.target.checked;
+    $input('#cfg-tbwarnings', overlay).onchange = async (e) => {
+      const on = inputOf(e).checked;
       try {
         await API.setTitlebarWarnings(on);
         window.dispatchEvent(new CustomEvent('driftlet:titlebar-warnings-changed'));
         showToast(on ? t('settings.titlebarWarningsOn') : t('settings.titlebarWarningsOff'), on ? 'success' : 'info');
       } catch (err) {
         // 保存失败回滚勾选态（对齐皮肤编辑器开关的回滚语义）
-        e.target.checked = !on;
+        inputOf(e).checked = !on;
         showToast(t('common.setFailed') + String(err), 'error');
       }
     };
 
     // 隐藏时暂停渲染开关（仅持久化；已隐藏的皮肤随下次显隐循环生效）
-    overlay.querySelector('#cfg-prh').onchange = async (e) => {
-      const on = e.target.checked;
+    $input('#cfg-prh', overlay).onchange = async (e) => {
+      const on = inputOf(e).checked;
       try {
         await API.setPauseRenderingWhenHidden(on);
         showToast(on ? t('settings.pauseRenderingHiddenOn') : t('settings.pauseRenderingHiddenOff'), on ? 'success' : 'info');
       } catch (err) {
         // 保存失败回滚勾选态（对齐皮肤编辑器开关的回滚语义）
-        e.target.checked = !on;
+        inputOf(e).checked = !on;
         showToast(t('common.setFailed') + String(err), 'error');
       }
     };
 
     // 实验：共享皮肤渲染进程（仅落盘；WebView2 浏览器参数在环境创建时定型，
     // 运行期改会造出参数不一致的窗口——必须完全退出应用重启才生效）
-    overlay.querySelector('#cfg-shr').onchange = async (e) => {
-      const on = e.target.checked;
+    $input('#cfg-shr', overlay).onchange = async (e) => {
+      const on = inputOf(e).checked;
       try {
         await API.setShareRendererProcess(on);
         showToast(on ? t('settings.shareRendererOn') : t('settings.shareRendererOff'), on ? 'success' : 'info');
       } catch (err) {
-        e.target.checked = !on;
+        inputOf(e).checked = !on;
         showToast(t('common.setFailed') + String(err), 'error');
       }
     };
 
     // Theme buttons
     let themeBusy = false;
-    overlay.querySelectorAll('.theme-btn[data-theme]').forEach(btn => {
+    $$('.theme-btn[data-theme]', overlay).forEach(btn => {
       btn.onclick = async () => {
         if (themeBusy) return; // 连点串行化：UI 态由最后 resolve 者定、后端由最后落盘写定，会分叉
         themeBusy = true;
@@ -279,7 +280,7 @@ export default class Settings {
           await API.setTheme(theme);
           applyTheme(theme);
           this.theme = theme;
-          overlay.querySelectorAll('.theme-btn[data-theme]').forEach(b => b.classList.remove('active'));
+          $$('.theme-btn[data-theme]', overlay).forEach(b => b.classList.remove('active'));
           btn.classList.add('active');
           showToast(t('settings.themeSwitched', { theme: btn.textContent }), 'success');
         } catch (err) {
@@ -291,7 +292,7 @@ export default class Settings {
     });
 
     // Language buttons：applyLang 会触发全量重绘（含本面板，见 refreshOpenSettings）
-    overlay.querySelectorAll('.theme-btn[data-lang]').forEach(btn => {
+    $$('.theme-btn[data-lang]', overlay).forEach(btn => {
       btn.onclick = () => {
         const lang = btn.dataset.lang;
         if (lang === getLang()) return;
@@ -301,7 +302,7 @@ export default class Settings {
     });
 
     // 打开日志窗口（已开着则后端把它提到前台）；成功后设置页自动关闭
-    overlay.querySelector('#cfg-open-log').onclick = async () => {
+    $button('#cfg-open-log', overlay).onclick = async () => {
       try {
         await API.openLogWindow();
         close();
@@ -312,22 +313,22 @@ export default class Settings {
 
     // 开发模式开关（热重载仅 debug 构建的 watcher 读取该标志；DevTools 解锁
     // 由 open_skin_devtools 实时读同一标志，全构建生效）
-    overlay.querySelector('#cfg-hotreload').onchange = async (e) => {
-      const on = e.target.checked;
+    $input('#cfg-hotreload', overlay).onchange = async (e) => {
+      const on = inputOf(e).checked;
       try {
         await API.setHotReload(on);
         showToast(on ? t('settings.hotReloadOn') : t('settings.hotReloadOff'), 'info');
       } catch (err) {
         // 保存失败回滚勾选态（对齐皮肤编辑器开关的回滚语义）
-        e.target.checked = !on;
+        inputOf(e).checked = !on;
         showToast(t('common.setFailed') + String(err), 'error');
       }
     };
 
     // 布局备份：导出为一个 zip；导入会覆盖全部配置与皮肤，先弹危险确认，
     // 成功后整页 reload——语言/主题/皮肤列表/配置缓存一次全部重建
-    const exportBtn = overlay.querySelector('#cfg-export');
-    const importBtn = overlay.querySelector('#cfg-import');
+    const exportBtn = $button('#cfg-export', overlay);
+    const importBtn = $button('#cfg-import', overlay);
     exportBtn.onclick = async () => {
       // 原生保存对话框弹出期间禁止重复点击，否则会叠开多个文件选择器
       exportBtn.disabled = true;
@@ -430,11 +431,11 @@ export default class Settings {
         },
       });
       // 弹窗创建后接线勾选交互：提示语随全选/子选切换、零选中禁用确认键
-      const cOverlay = document.querySelector('.confirm-overlay');
-      const hintEl = cOverlay?.querySelector('#backup-import-hint');
-      const confirmBtn = cOverlay?.querySelector('.confirm-btn:not(.cancel)');
+      const cOverlay = $('.confirm-overlay');
+      const hintEl = (cOverlay ? $('#backup-import-hint', cOverlay) : null);
+      const confirmBtn = (cOverlay ? $button('.confirm-btn:not(.cancel)', cOverlay) : null);
       const syncSel = () => {
-        const boxes = [...cOverlay.querySelectorAll('.backup-skin-check')];
+        const boxes = [...$$('.backup-skin-check', cOverlay)].map((b) => /** @type {HTMLInputElement} */ (b));
         sel.ids = boxes.filter(b => b.checked).map(b => b.dataset.skinId);
         if (hintEl) {
           hintEl.textContent = sel.ids.length === boxes.length
@@ -443,11 +444,11 @@ export default class Settings {
         }
         if (confirmBtn) confirmBtn.disabled = boxes.length > 0 && sel.ids.length === 0;
       };
-      cOverlay?.querySelectorAll('.backup-skin-check').forEach(b => b.addEventListener('change', syncSel));
-      cOverlay?.querySelectorAll('.backup-select-toggle').forEach(btn => btn.addEventListener('click', (e) => {
+      (cOverlay ? $$('.backup-skin-check', cOverlay) : null).forEach(b => b.addEventListener('change', syncSel));
+      (cOverlay ? $$('.backup-select-toggle', cOverlay) : null).forEach(btn => btn.addEventListener('click', (e) => {
         e.preventDefault();
         const on = btn.dataset.act === 'all';
-        cOverlay.querySelectorAll('.backup-skin-check').forEach(b => { b.checked = on; });
+        $$('.backup-skin-check', cOverlay).forEach((b) => { /** @type {HTMLInputElement} */ (b).checked = on; });
         syncSel();
       }));
     };
@@ -458,7 +459,7 @@ export default class Settings {
     };
 
     // Close（右上角 ×；Esc 未绑——设置页历史约定走 ×/点遮罩）
-    overlay.querySelector('.panel-close').onclick = close;
+    $button('.panel-close', overlay).onclick = close;
 
     // Click outside to close
     overlay.onclick = (e) => {

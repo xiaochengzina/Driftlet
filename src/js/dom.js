@@ -72,6 +72,46 @@ export function $text(sel, root = document) {
   return /** @type {HTMLTextAreaElement | null} */ (root.querySelector(sel));
 }
 
+// 事件对象上的 target/currentTarget 静态类型是 EventTarget|null，取 .value/.checked/
+// .closest 都会报错。以下窄化助手要求调用点确实把处理器挂在对应元素上（本项目
+// 全部如此），比在每个 handler 里写行内 cast 更容易核对。
+
+/** @param {Event} e @returns {HTMLInputElement} */
+export function inputOf(e) {
+  return /** @type {HTMLInputElement} */ (e.target);
+}
+
+/** @param {Event} e @returns {HTMLSelectElement} */
+export function selectOf(e) {
+  return /** @type {HTMLSelectElement} */ (e.target);
+}
+
+/**
+ * 带 value/disabled 的表单元素联合——用于「处理器挂在哪种表单元素上不确定，
+ * 但确定它有这两个属性」的场合，比硬猜成 HTMLInputElement 诚实。
+ * @param {Event} e
+ * @returns {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement}
+ */
+export function formOf(e) {
+  return /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement} */ (e.target);
+}
+
+/** @param {Event} e @returns {HTMLElement} */
+export function elOf(e) {
+  return /** @type {HTMLElement} */ (e.currentTarget ?? e.target);
+}
+
+/**
+ * closest() 返回 Element，取 dataset/classList/onclick 会报错；本项目的祖先
+ * 恒为 HTML 元素，故收口成助手，避免每处写 cast。
+ * @param {Element | null} el
+ * @param {string} sel
+ * @returns {HTMLElement | null}
+ */
+export function closestEl(el, sel) {
+  return el ? /** @type {HTMLElement | null} */ (el.closest(sel)) : null;
+}
+
 /** HTML 文本转义：& < > 转义，引号保留（故不能直接用于属性值，用 escAttr） */
 export function esc(str) {
   const div = document.createElement('div');
@@ -109,6 +149,10 @@ export function dispDesc(info) {
  * 集合下发；隐藏恒优先于冻结（隐藏时内容本就不可见）。
  * 返回 { cls, textKey }：只需要样式类的调用方取 .cls，需要文案的取
  * t(textKey)。
+ * @param {{ loaded?: boolean, hidden?: boolean, frozen?: boolean }} skin
+ * @returns {{ cls: 'unloaded' | 'hidden' | 'frozen' | 'loaded',
+ *             textKey: 'common.unloaded' | 'common.hidden' | 'common.frozen' | 'common.running' }}
+ *   必须显式标注——对象字面量属性会把字面量拓宽成 string，下游 t() 就失去键校验
  */
 export function skinStatus(skin) {
   const cls = !skin?.loaded ? 'unloaded'
@@ -203,10 +247,23 @@ export function bindHotkeyCapture(btn, { recordingText, onSave }) {
 }
 
 /**
+ * @typedef {object} ConfirmOpts
+ * @property {string} title
+ * @property {string} bodyHtml 已含 HTML 的正文（调用方自行保证转义）
+ * @property {string} [hint]
+ * @property {string} [confirmText]
+ * @property {boolean} [danger]
+ * @property {boolean} [wide]
+ * @property {() => void} [onCancel]
+ * @property {() => void | Promise<void>} [onConfirm]
+ */
+
+/**
  * 确认弹窗工厂。统一行为：Esc 关闭、点遮罩关闭、初始焦点落「取消」
  * （危险操作焦点不放确认键）；danger 时确认按钮加 danger class。
  * 确认点击后先关弹窗再执行 onConfirm（可为 async）；
  * onCancel 仅在未确认关闭（取消按钮 / Esc / 点遮罩）时调用。
+ * @param {ConfirmOpts} opts
  */
 export function confirmDialog({ title, bodyHtml, hint, confirmText, danger = false, wide = false, onCancel, onConfirm }) {
   const overlay = document.createElement('div');
@@ -233,9 +290,9 @@ export function confirmDialog({ title, bodyHtml, hint, confirmText, danger = fal
   const unbindEsc = bindEsc(close);
   closeOnMaskClick(overlay, close);
 
-  const cancelBtn = /** @type {HTMLButtonElement | null} */ ($('.confirm-btn.cancel'));
+  const cancelBtn = /** @type {HTMLButtonElement | null} */ ($button('.confirm-btn.cancel'));
   cancelBtn.onclick = close;
-  const confirmBtn = /** @type {HTMLButtonElement | null} */ ($('.confirm-btn:not(.cancel)'));
+  const confirmBtn = /** @type {HTMLButtonElement | null} */ ($button('.confirm-btn:not(.cancel)'));
   confirmBtn.onclick = async () => {
     unbindEsc();
     overlay.remove();

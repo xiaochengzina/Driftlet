@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * layouts.js — 布局方案面板（保存/应用/覆盖/重命名/删除命名布局）
  *
@@ -15,7 +16,7 @@
 import API from './api.js';
 import showToast from './toast.js';
 import { t } from './i18n.js';
-import { esc, escAttr, confirmDialog, bindEsc, closeOnMaskClick } from './dom.js';
+import { esc, escAttr, confirmDialog, bindEsc, closeOnMaskClick, $, $input, $button, closestEl, elOf, formOf } from './dom.js';
 
 // Feather 细线条图标（stroke 语系与组菜单 / 工具栏同族；颜色全部
 // currentColor 随按钮状态走）
@@ -28,6 +29,9 @@ const ICON_CHECK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" 
 const ICON_X = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
 export default class LayoutPanel {
+  /**
+   * @param {{ onApplied?: () => void }} [opts] 应用方案成功后回调（app.js 刷新列表与徽标）
+   */
   constructor({ onApplied } = {}) {
     // 应用方案成功后的回调（app.js 用于刷新皮肤列表与徽标）
     this.onApplied = onApplied;
@@ -58,13 +62,13 @@ export default class LayoutPanel {
   // 标记 no-anim 让 render 摘掉遮罩淡入——否则每次操作都重演入场动画，
   // 视觉上即「窗口重新打开闪一下」（实机反馈）
   rerender(keepName = true) {
-    const nameValue = keepName ? this.overlay?.querySelector('#layout-name-input')?.value : '';
+    const nameValue = keepName ? (this.overlay ? $input('#layout-name-input', this.overlay) : null)?.value : '';
     this.overlay?.remove();
     this._unbindEsc?.();
     this._noAnim = true;
     this.render();
     if (nameValue) {
-      const input = this.overlay?.querySelector('#layout-name-input');
+      const input = (this.overlay ? $input('#layout-name-input', this.overlay) : null);
       if (input) input.value = nameValue;
     }
   }
@@ -110,10 +114,10 @@ export default class LayoutPanel {
     this.overlay = overlay;
     this._unbindEsc = bindEsc(() => this.close());
     closeOnMaskClick(overlay, () => this.close());
-    overlay.querySelector('.panel-close').onclick = () => this.close();
+    $button('.panel-close', overlay).onclick = () => this.close();
 
-    const nameInput = overlay.querySelector('#layout-name-input');
-    const saveBtn = overlay.querySelector('#layout-save-btn');
+    const nameInput = $input('#layout-name-input', overlay);
+    const saveBtn = $button('#layout-save-btn', overlay);
     const save = () => this.saveCurrent(nameInput.value, saveBtn);
     saveBtn.onclick = save;
     nameInput.addEventListener('keydown', (e) => {
@@ -121,19 +125,19 @@ export default class LayoutPanel {
     });
     nameInput.focus();
 
-    const list = overlay.querySelector('.layout-list');
+    const list = $('.layout-list', overlay);
     // 行操作（事件委托）
     list.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-act]');
+      const btn = closestEl(elOf(e), '[data-act]');
       if (!btn) return;
-      const id = btn.closest('.layout-row')?.dataset.layoutId;
+      const id = closestEl(btn, '.layout-row')?.dataset.layoutId;
       if (!id) return;
       if (btn.dataset.act === 'apply') this.apply(id, btn);
       else if (btn.dataset.act === 'overwrite') this.confirmOverwrite(id, btn);
       else if (btn.dataset.act === 'rename') this.startRename(id);
       else if (btn.dataset.act === 'delete') this.confirmDelete(id);
       else if (btn.dataset.act === 'rename-save') {
-        const input = btn.closest('.layout-row')?.querySelector('.layout-rename-input');
+        const input = $input('.layout-rename-input', closestEl(btn, '.layout-row'));
         this.commitRename(id, input?.value ?? '');
       }
       else if (btn.dataset.act === 'rename-cancel') {
@@ -143,18 +147,18 @@ export default class LayoutPanel {
     });
     // 行内重命名：Enter 提交 / Esc 取消 / blur 提交（与分组编辑同键位语义）
     list.addEventListener('keydown', (e) => {
-      if (!e.target.classList.contains('layout-rename-input')) return;
-      const id = e.target.closest('.layout-row')?.dataset.layoutId;
-      if (e.key === 'Enter') { e.preventDefault(); this.commitRename(id, e.target.value); }
+      if (!elOf(e).classList.contains('layout-rename-input')) return;
+      const id = closestEl(elOf(e), '.layout-row')?.dataset.layoutId;
+      if (e.key === 'Enter') { e.preventDefault(); this.commitRename(id, formOf(e).value); }
       else if (e.key === 'Escape') { e.preventDefault(); this._renamingId = null; this.rerender(); }
     });
     list.addEventListener('focusout', (e) => {
-      if (e.target.classList.contains('layout-rename-input')) {
+      if (elOf(e).classList.contains('layout-rename-input')) {
         // 焦点移向 ✓/✕ 时交给按钮的 click 处理——否则 blur 先触发一次
         // 提交，点 ✕ 取消也会先把名字存上（顺序坑）
-        if (e.relatedTarget?.closest?.('.layout-icon-btn')) return;
-        const id = e.target.closest('.layout-row')?.dataset.layoutId;
-        if (id && this._renamingId === id) this.commitRename(id, e.target.value);
+        if (/** @type {HTMLElement | null} */ (e.relatedTarget)?.closest('.layout-icon-btn')) return;
+        const id = closestEl(elOf(e), '.layout-row')?.dataset.layoutId;
+        if (id && this._renamingId === id) this.commitRename(id, formOf(e).value);
       }
     });
   }
@@ -190,7 +194,7 @@ export default class LayoutPanel {
   _setBusy(btn, text) {
     if (!btn) return;
     if (text) {
-      const label = btn.querySelector('span') || btn;
+      const label = $('span', btn) || btn;
       btn.dataset.origText = label.textContent;
       label.textContent = text;
     }
@@ -200,7 +204,7 @@ export default class LayoutPanel {
   _restoreBtn(btn) {
     if (!btn?.isConnected) return;
     if (btn.dataset.origText != null) {
-      const label = btn.querySelector('span') || btn;
+      const label = $('span', btn) || btn;
       label.textContent = btn.dataset.origText;
       delete btn.dataset.origText;
     }
@@ -211,7 +215,7 @@ export default class LayoutPanel {
     const trimmed = (name || '').trim();
     if (!trimmed) {
       this.showToast(t('layout.nameRequired'), 'error');
-      this.overlay?.querySelector('#layout-name-input')?.focus();
+      (this.overlay ? $input('#layout-name-input', this.overlay) : null)?.focus();
       return;
     }
     this._setBusy(btn, t('layout.saving'));
@@ -283,7 +287,7 @@ export default class LayoutPanel {
   startRename(id) {
     this._renamingId = id;
     this.rerender();
-    const input = this.overlay?.querySelector('.layout-rename-input');
+    const input = (this.overlay ? $input('.layout-rename-input', this.overlay) : null);
     if (input) { input.focus(); input.select(); }
   }
 

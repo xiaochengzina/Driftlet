@@ -88,7 +88,7 @@ function showUpdateDialog(result) {
   const bar = $('.update-progress', overlay);
   const fill = $('.update-progress-fill', overlay);
   const progressText = $('.update-progress-text', overlay);
-  const cancelBtn = $('.confirm-btn.cancel', overlay);
+  const cancelBtn = $button('.confirm-btn.cancel', overlay);
   const goBtn = $button('.confirm-btn.primary', overlay);
   const dontRemind = $input('#update-dont-remind', overlay);
 
@@ -229,7 +229,7 @@ function showDisabledNotice() {
     </div>`;
   document.body.appendChild(overlay);
 
-  const okBtn = $('.confirm-btn.primary', overlay);
+  const okBtn = $button('.confirm-btn.primary', overlay);
   function close() {
     unbindEsc();
     overlay.remove();

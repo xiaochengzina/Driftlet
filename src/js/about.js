@@ -68,7 +68,7 @@ export default class AboutPanel {
     };
     const unbindEsc = bindEsc(close);
     closeOnMaskClick(overlay, close);
-    $('.panel-close', overlay).onclick = close;
+    $button('.panel-close', overlay).onclick = close;
 
     try {
       const text = await API.getUserAgreement();
@@ -137,10 +137,10 @@ export default class AboutPanel {
     this.overlay = overlay;
     this._unbindEsc = bindEsc(() => this.close());
     closeOnMaskClick(overlay, () => this.close());
-    $('.panel-close', overlay).onclick = () => this.close();
+    $button('.panel-close', overlay).onclick = () => this.close();
 
     // 打开公开仓库（系统浏览器；失败仅 toast，不关面板）
-    $('#about-open-repo', overlay).onclick = async () => {
+    $button('#about-open-repo', overlay).onclick = async () => {
       try {
         await API.openRepoPage();
       } catch (err) {
@@ -149,7 +149,7 @@ export default class AboutPanel {
     };
 
     // 查看用户协议（叠放全文面板）
-    $('#about-agreement', overlay).onclick = () => this.showAgreement();
+    $button('#about-agreement', overlay).onclick = () => this.showAgreement();
 
     // 手动检查更新：有更新弹同款对话框并关闭本面板；无更新/失败 toast
     const checkBtn = $button('#about-check', overlay);

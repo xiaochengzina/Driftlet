@@ -1,12 +1,17 @@
+// @ts-check
 /**
  * skin-list.js — 皮肤列表组件
  */
 import API from './api.js';
 import showToast from './toast.js';
 import { t } from './i18n.js';
-import { esc, escAttr, dispName, skinStatus, confirmDialog, bindEsc, closeOnMaskClick } from './dom.js';
+import { esc, escAttr, dispName, skinStatus, confirmDialog, bindEsc, closeOnMaskClick, $, $$, $button, $input, closestEl, elOf } from './dom.js';
 
 export default class SkinList {
+  /**
+   * @param {HTMLElement} container
+   * @param {{ onSelect?: (id: string) => void }} [opts] 点卡片选中时的回调（app.js 用于同步徽标）
+   */
   constructor(container, { onSelect } = {}) {
     this.container = container;
     this.onSelect = onSelect;
@@ -32,7 +37,7 @@ export default class SkinList {
     // 菜单的文档级关闭路径（实例外壳重绘不换 document，一次注册即可）：
     // 点菜单外 / Esc 关闭；⋯ 钮自身的点击已 stopPropagation，不走这里
     document.addEventListener('click', (e) => {
-      if (this._groupMenuEl && !e.target.closest('.group-menu')) this.closeGroupMenu();
+      if (this._groupMenuEl && !closestEl(elOf(e), '.group-menu')) this.closeGroupMenu();
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this._groupMenuEl) this.closeGroupMenu();
@@ -204,11 +209,11 @@ export default class SkinList {
     const close = () => this.closeGroupEditor();
     this._groupEditorUnbind = bindEsc(close);
     closeOnMaskClick(overlay, close);
-    overlay.querySelector('.panel-close').onclick = close;
-    overlay.querySelector('.confirm-btn.cancel').onclick = close;
+    $button('.panel-close', overlay).onclick = close;
+    $button('.confirm-btn.cancel', overlay).onclick = close;
 
-    const nameInput = overlay.querySelector('.group-edit-name');
-    const errorEl = overlay.querySelector('.group-edit-error');
+    const nameInput = $input('.group-edit-name', overlay);
+    const errorEl = $('.group-edit-error', overlay);
     nameInput.addEventListener('input', () => { errorEl.hidden = true; });
     nameInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); save(); }
@@ -223,7 +228,7 @@ export default class SkinList {
         return;
       }
       const checked = new Set(
-        [...overlay.querySelectorAll('.group-edit-skin input:checked')]
+        [...$$('.group-edit-skin input:checked', overlay)]
           .map(cb => cb.dataset.skinId)
       );
       close();
@@ -245,7 +250,7 @@ export default class SkinList {
       });
       if (ok && !gid) this.showToast(t('list.groupCreated'), 'success');
     };
-    overlay.querySelector('.confirm-btn.primary').onclick = save;
+    $button('.confirm-btn.primary', overlay).onclick = save;
 
     // 表单弹窗焦点落主字段（编辑态全选现名便于直接改）
     nameInput.focus();
@@ -371,15 +376,15 @@ export default class SkinList {
     menu.style.left = Math.max(8, Math.min(r.right - mw, window.innerWidth - mw - 8)) + 'px';
     menu.style.top = (r.bottom + 4) + 'px';
     this._groupMenuEl = menu;
-    menu.querySelector('[data-act="edit"]').addEventListener('click', () => {
+    $('[data-act="edit"]', menu).addEventListener('click', () => {
       this.closeGroupMenu();
       this.openGroupEditor(gid);
     });
-    menu.querySelector('[data-act="delete"]').addEventListener('click', () => {
+    $('[data-act="delete"]', menu).addEventListener('click', () => {
       this.closeGroupMenu();
       this.confirmDeleteGroup(gid);
     });
-    menu.querySelector('[data-act="delete-all"]').addEventListener('click', () => {
+    $('[data-act="delete-all"]', menu).addEventListener('click', () => {
       this.closeGroupMenu();
       this.confirmDeleteGroupAll(gid);
     });
@@ -441,7 +446,7 @@ export default class SkinList {
   closeGroupMenu() {
     this._groupMenuEl?.remove();
     this._groupMenuEl = null;
-    this.container?.querySelectorAll('.group-more.open').forEach(b => b.classList.remove('open'));
+    (this.container ? $$('.group-more.open', this.container) : null).forEach(b => b.classList.remove('open'));
   }
 
   render() {
@@ -549,14 +554,15 @@ export default class SkinList {
   }
 
   bindCards() {
-    this.container.querySelectorAll('.skin-card').forEach(card => {
+    $$('.skin-card', this.container).forEach(card => {
       card.addEventListener('click', (e) => {
-        if (e.target.closest('.load-btn') || e.target.closest('.skin-delete-btn')) return;
+        if (closestEl(elOf(e), '.load-btn') || closestEl(elOf(e), '.skin-delete-btn')) return;
         this.select(card.dataset.skinId);
       });
     });
 
-    this.container.querySelectorAll('.load-btn').forEach(btn => {
+    $$('.load-btn', this.container).forEach((node) => {
+      const btn = /** @type {HTMLButtonElement} */ (node);
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         // 点击即禁用防连点并发；成功后 refresh 重建按钮，仅失败需恢复
@@ -568,7 +574,7 @@ export default class SkinList {
       });
     });
 
-    this.container.querySelectorAll('.skin-delete-btn').forEach(btn => {
+    $$('.skin-delete-btn', this.container).forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         // 运行中的皮肤禁用删除：.disabled 只是视觉态，点击仍会出现，需在此拦截
@@ -582,19 +588,19 @@ export default class SkinList {
 
     // 预览图加载失败：藏起 <img>、换出占位块。CSP 禁内联事件处理器，
     // 故在 JS 侧绑定——与 innerHTML 同一同步块内完成，不会错过 error 事件
-    this.container.querySelectorAll('.skin-preview-img').forEach(img => {
+    $$('.skin-preview-img', this.container).forEach(img => {
       img.addEventListener('error', () => {
         img.style.display = 'none';
-        img.nextElementSibling.style.display = 'flex';
+        /** @type {HTMLElement} */ (img.nextElementSibling).style.display = 'flex';
       });
     });
   }
 
   bindGroups() {
     // 组头：点击折叠/展开（点在 ⋯ 上不触发；未分组虚拟组不可折叠）
-    this.container.querySelectorAll('.group-header').forEach(header => {
+    $$('.group-header', this.container).forEach(header => {
       header.addEventListener('click', (e) => {
-        if (e.target.closest('.group-more')) return;
+        if (closestEl(elOf(e), '.group-more')) return;
         const gid = header.dataset.groupId;
         if (!gid) return;
         this.toggleGroupCollapsed(gid);
@@ -602,7 +608,7 @@ export default class SkinList {
     });
 
     // 组 ⋯ 菜单钮（再点一次已打开的钮 = 收起）
-    this.container.querySelectorAll('.group-more').forEach(btn => {
+    $$('.group-more', this.container).forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (this._groupMenuEl && btn.classList.contains('open')) {
@@ -614,7 +620,7 @@ export default class SkinList {
     });
 
     // 新建分组入口：弹出分组编辑对话框（改名 + 勾选皮肤入组）
-    this.container.querySelector('.group-new')?.addEventListener('click', () => this.openGroupEditor(null));
+    $button('.group-new', this.container)?.addEventListener('click', () => this.openGroupEditor(null));
   }
 
   renderCard(skin) {

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * skin-editor.js — 皮肤配置面板
  *
@@ -22,7 +23,7 @@ const MIN_ZOOM_PCT = 50;      // MIN_ZOOM（0.5）
 const MAX_ZOOM_PCT = 200;     // MAX_ZOOM（2.0）
 const MIN_OPACITY_PCT = 10;   // MIN_OPACITY（0.1）
 import { t } from './i18n.js';
-import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture, pickLocalized } from './dom.js';
+import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture, pickLocalized, $, $$, $input, $button, elOf, closestEl, inputOf } from './dom.js';
 import { renderPermChipsHTML } from './perms.js';
 
 // 调色板缺省预设色（skin.json 未声明 options 时）
@@ -267,8 +268,8 @@ export default class SkinEditor {
 
   // Update X/Y fields in the config panel without re-rendering
   _updatePositionDisplay(x, y) {
-    const elX = this.container.querySelector('#cfg-posx');
-    const elY = this.container.querySelector('#cfg-posy');
+    const elX = $input('#cfg-posx', this.container);
+    const elY = $input('#cfg-posy', this.container);
     // 焦点保护：用户正在编辑该输入框时不冲掉进行中的内容
     if (elX && document.activeElement !== elX) elX.value = x;
     if (elY && document.activeElement !== elY) elY.value = y;
@@ -276,8 +277,8 @@ export default class SkinEditor {
 
   // Update W/H fields in the config panel without re-rendering
   _updateSizeDisplay(width, height) {
-    const elW = this.container.querySelector('#cfg-width');
-    const elH = this.container.querySelector('#cfg-height');
+    const elW = $input('#cfg-width', this.container);
+    const elH = $input('#cfg-height', this.container);
     if (elW && document.activeElement !== elW) elW.value = width;
     if (elH && document.activeElement !== elH) elH.value = height;
   }
@@ -375,12 +376,14 @@ export default class SkinEditor {
   //   picks the value up.  Skipped entirely while focus sits inside the
   //   control: the user is editing there, local content wins.
   _syncCustomControl(key, value) {
-    const page = this.container.querySelector('.config-page[data-page="custom"]');
+    const page = $('.config-page[data-page="custom"]', this.container);
     if (!page) return;
-    const ctrl = page.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    const ctrl = /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLDivElement | null} */ (
+      page.querySelector(`[data-key="${CSS.escape(key)}"]`)
+    );
     if (!ctrl || ctrl.contains(document.activeElement)) return;
 
-    const rowsEl = ctrl.querySelector('.task-rows');
+    const rowsEl = $('.task-rows', ctrl);
     if (rowsEl) {
       const items = Array.isArray(value) ? value : [];
       if (ctrl.classList.contains('cfg-tasklist')) {
@@ -392,7 +395,7 @@ export default class SkinEditor {
       } else {
         return;
       }
-      const addBtn = ctrl.querySelector('.task-add');
+      const addBtn = $button('.task-add', ctrl);
       if (addBtn) addBtn.style.display = items.length >= MAX_TASKS ? 'none' : '';
       return;
     }
@@ -403,10 +406,10 @@ export default class SkinEditor {
       const num = Number(value ?? 0);
       const min = ctrl.dataset.min === '' ? null : Number(ctrl.dataset.min);
       const max = ctrl.dataset.max === '' ? null : Number(ctrl.dataset.max);
-      const valEl = ctrl.querySelector('.cfg-step-val');
-      if (valEl) valEl.textContent = num;
-      const dec = ctrl.querySelector('[data-dir="-1"]');
-      const inc = ctrl.querySelector('[data-dir="1"]');
+      const valEl = $('.cfg-step-val', ctrl);
+      if (valEl) valEl.textContent = String(num);
+      const dec = $button('[data-dir="-1"]', ctrl);
+      const inc = $button('[data-dir="1"]', ctrl);
       if (dec) dec.disabled = min != null && num <= min;
       if (inc) inc.disabled = max != null && num >= max;
       return;
@@ -415,13 +418,13 @@ export default class SkinEditor {
     // 赋值型：data-key 在 input/select/textarea 元素自身上
     const type = ctrl.dataset.type;
     if (type === 'boolean') {
-      ctrl.checked = !!value;
+      /** @type {HTMLInputElement} */ (ctrl).checked = !!value;
     } else if (type === 'datetime') {
-      ctrl.value = String(value || '').replace(' ', 'T');
+      /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement} */ (ctrl).value = String(value || '').replace(' ', 'T');
     } else if (ctrl.classList.contains('cfg-custom-slider')) {
-      ctrl.value = Number(value ?? 0);
-      const display = ctrl.closest('.slider-row')?.querySelector('.slider-value');
-      if (display) display.textContent = ctrl.value;
+      /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement} */ (ctrl).value = String(Number(value ?? 0));
+      const display = closestEl(ctrl, '.slider-row')?.querySelector('.slider-value');
+      if (display) display.textContent = /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement} */ (ctrl).value;
     } else if ('value' in ctrl) {
       ctrl.value = value ?? '';
     }
@@ -1019,19 +1022,19 @@ export default class SkinEditor {
 
   bindEvents() {
     // 页签
-    this.container.querySelectorAll('.cfg-tab').forEach(btn => {
+    $$('.cfg-tab', this.container).forEach(btn => {
       btn.addEventListener('click', () => {
         this.activeTab = btn.dataset.tab;
-        this.container.querySelectorAll('.cfg-tab').forEach(b =>
+        $$('.cfg-tab', this.container).forEach(b =>
           b.classList.toggle('active', b === btn));
-        this.container.querySelectorAll('.config-page').forEach(page =>
+        $$('.config-page', this.container).forEach(page =>
           page.style.display = page.dataset.page === this.activeTab ? '' : 'none');
       });
     });
 
     // 不透明度滑块：拖动中只更新显示，松手才保存；成功静默（值已可见），仅失败提示
-    const opacitySlider = this.container.querySelector('#cfg-opacity');
-    const opacityVal = this.container.querySelector('#opacity-val');
+    const opacitySlider = $input('#cfg-opacity', this.container);
+    const opacityVal = $('#opacity-val', this.container);
     opacitySlider?.addEventListener('input', () => {
       opacityVal.textContent = opacitySlider.value + '%';
     });
@@ -1052,7 +1055,7 @@ export default class SkinEditor {
       btn.onclick = () => {
         API.setPlacement(this.skinId, placement)
           .then(() => {
-            this.container.querySelectorAll('#cfg-place-top, #cfg-place-desktop')
+            $$('#cfg-place-top, #cfg-place-desktop', this.container)
               .forEach(b => b.classList.toggle('active', b === btn));
           })
           .catch(err => {
@@ -1093,8 +1096,8 @@ export default class SkinEditor {
     });
 
     // 缩放比例滑块：拖动中只更新显示，松手才保存（同不透明度）
-    const zoomSlider = this.container.querySelector('#cfg-zoom');
-    const zoomVal = this.container.querySelector('#zoom-val');
+    const zoomSlider = $input('#cfg-zoom', this.container);
+    const zoomVal = $('#zoom-val', this.container);
     zoomSlider?.addEventListener('input', () => {
       zoomVal.textContent = zoomSlider.value + '%';
     });
@@ -1111,17 +1114,17 @@ export default class SkinEditor {
           this.showToast(String(err), 'error');
           this.load(this.skinId);
         });
-      const gapInput = this.container.querySelector('#cfg-snapgap');
+      const gapInput = $input('#cfg-snapgap', this.container);
       if (gapInput) gapInput.disabled = !on;
     });
 
     // 吸附间距
-    const snapGapInput = this.container.querySelector('#cfg-snapgap');
+    const snapGapInput = $input('#cfg-snapgap', this.container);
     snapGapInput?.addEventListener('change', () => {
       const gap = parseInt(snapGapInput.value);
       if (Number.isNaN(gap)) return;
       const clamped = Math.max(0, Math.min(SNAP_GAP_MAX, gap));
-      snapGapInput.value = clamped;
+      snapGapInput.value = String(clamped);
       API.setSnapGap(this.skinId, clamped)
         .catch(err => {
           this.showToast(String(err), 'error');
@@ -1149,8 +1152,8 @@ export default class SkinEditor {
 
     // 操作按钮 — also refresh the skin list so button states stay in sync
     // 点击即禁用按钮防连点并发；成功后整页 load 重建按钮，仅失败需恢复
-    this.container.querySelector('#btn-load')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
+    $button('#btn-load', this.container)?.addEventListener('click', async (e) => {
+      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
       btn.disabled = true;
       try {
         await API.loadSkin(this.skinId);
@@ -1162,8 +1165,8 @@ export default class SkinEditor {
         this.showToast(String(err), 'error');
       }
     });
-    this.container.querySelector('#btn-unload')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
+    $button('#btn-unload', this.container)?.addEventListener('click', async (e) => {
+      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
       btn.disabled = true;
       try {
         await API.unloadSkin(this.skinId);
@@ -1178,8 +1181,8 @@ export default class SkinEditor {
     // 显隐切换：目标隐藏态 = 当前 hidden 取反；命令参数是 visible
     //（= 目标隐藏态再取反——两个语义别搅混，曾在此写反成双向 no-op）。
     // 编辑器重灌走后端 skins-visibility-changed 事件路径（app.js 统一监听）
-    this.container.querySelector('#btn-toggle-visibility')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
+    $button('#btn-toggle-visibility', this.container)?.addEventListener('click', async (e) => {
+      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
       btn.disabled = true;
       const nextHidden = !this.detail.hidden;
       try {
@@ -1197,8 +1200,8 @@ export default class SkinEditor {
     // 走 sync_tray_toggle_item 漏斗，连带发 skins-visibility-changed——编辑器
     // 重灌后按钮标签与页眉「已冻结」徽标一起翻新（与显隐钮同路径，成功不手动
     // 复位按钮，避免与重灌竞态）
-    this.container.querySelector('#btn-freeze')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
+    $button('#btn-freeze', this.container)?.addEventListener('click', async (e) => {
+      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
       btn.disabled = true;
       const next = !this.detail.frozen;
       try {
@@ -1214,7 +1217,7 @@ export default class SkinEditor {
     // 失败（组合冲突/被占用）toast 且显示态回滚；render 重绘前必须摘除
     // 上一代的录制监听（每次 render 都换按钮元素，但 window 级监听要
     // 显式 unbind——与设置页防叠开同纪律）
-    const skinHotkeyBtn = this.container.querySelector('#cfg-skin-hotkey');
+    const skinHotkeyBtn = $button('#cfg-skin-hotkey', this.container);
     if (skinHotkeyBtn) {
       const renderHotkey = () => {
         skinHotkeyBtn.textContent = this.detail?.config?.hotkey || t('settings.hotkeyNone');
@@ -1234,10 +1237,10 @@ export default class SkinEditor {
         },
       });
     }
-    this.container.querySelector('#btn-reload')?.addEventListener('click', async (e) => {
+    $button('#btn-reload', this.container)?.addEventListener('click', async (e) => {
       // 防连点（与 load/unload 按钮同款约定）；e.currentTarget 在 await
       // 之后会被置 null，必须先捕获
-      const btn = e.currentTarget;
+      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
       btn.disabled = true;
       try {
         await API.reloadSkin(this.skinId);
@@ -1249,10 +1252,10 @@ export default class SkinEditor {
         btn.disabled = false;
       }
     });
-    this.container.querySelector('#btn-capture')?.addEventListener('click', async (e) => {
+    $button('#btn-capture', this.container)?.addEventListener('click', async (e) => {
       // 防连点（同款约定）：两路并发截图会交错写同一 preview.png
       //（后端另有 tmp+rename 兜底，2026-09 审查 F4）
-      const btn = e.currentTarget;
+      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
       btn.disabled = true;
       this.showToast(t('editor.capturing'), 'info');
       try {
@@ -1269,19 +1272,19 @@ export default class SkinEditor {
         btn.disabled = false;
       }
     });
-    this.container.querySelector('#btn-onscreen')?.addEventListener('click', () => {
+    $button('#btn-onscreen', this.container)?.addEventListener('click', () => {
       API.bringOnscreen(this.skinId)
         .then((moved) => this.showToast(t(moved ? 'editor.broughtBack' : 'editor.alreadyOnscreen'), moved ? 'success' : 'info'))
         .catch(err => this.showToast(String(err), 'error'));
     });
-    this.container.querySelector('#btn-openfolder')?.addEventListener('click', () => {
+    $button('#btn-openfolder', this.container)?.addEventListener('click', () => {
       API.openSkinFolder(this.skinId)
         .then(() => this.showToast(t('app.folderOpened'), 'success'))
         .catch(err => this.showToast(String(err), 'error'));
     });
     // 打包 .dskin：后端出保存对话框（默认 <id>-<version>.dskin），
     // 取消返回 null 静默；成功 toast 落盘路径
-    this.container.querySelector('#btn-package')?.addEventListener('click', () => {
+    $button('#btn-package', this.container)?.addEventListener('click', () => {
       API.packageSkin(this.skinId)
         .then(out => { if (out) this.showToast(t('editor.packagedTo', { path: out }), 'success'); })
         .catch(err => this.showToast(String(err), 'error'));
@@ -1289,8 +1292,8 @@ export default class SkinEditor {
     // 创建副本（皮肤多开，仅未加载时渲染此按钮）：后端克隆为新 id + 新名
     // 的独立皮肤并返回其 SkinInfo；成功后刷新列表并选中副本（配置页随
     // onSelect 联动切到副本——用户接着就能调整它的独立设置）
-    this.container.querySelector('#btn-duplicate')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
+    $button('#btn-duplicate', this.container)?.addEventListener('click', async (e) => {
+      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
       btn.disabled = true;
       try {
         const copy = await API.duplicateSkin(this.skinId);
@@ -1308,8 +1311,8 @@ export default class SkinEditor {
     // 从源同步副本（origin 存在且源版本更新且未加载才可点）：源文件夹
     // 重放副本内容，设置值与窗口配置保留；成功后整页与列表重灌
     //（预览图/版本经 skin-list 的版本变化检测自动 bust 缓存）
-    this.container.querySelector('#btn-sync-source')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
+    $button('#btn-sync-source', this.container)?.addEventListener('click', async (e) => {
+      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
       btn.disabled = true;
       try {
         const version = await API.syncSkinCopy(this.skinId);
@@ -1321,12 +1324,12 @@ export default class SkinEditor {
         this.showToast(String(err), 'error');
       }
     });
-    this.container.querySelector('#btn-reset')?.addEventListener('click', () => {
+    $button('#btn-reset', this.container)?.addEventListener('click', () => {
       this.confirmReset();
     });
     // 删除皮肤（仅未加载时渲染此按钮）：复用皮肤列表的确认弹窗与删除流程，
     // 列表刷新、选中清空（→ 本配置页 clear）都在其回调里联动完成
-    this.container.querySelector('#btn-delete')?.addEventListener('click', () => {
+    $button('#btn-delete', this.container)?.addEventListener('click', () => {
       window.__app?.skinList?.confirmDelete(this.skinId, dispName(this.detail) || this.skinId);
     });
 
@@ -1375,13 +1378,14 @@ export default class SkinEditor {
 
   bindCustomSettings() {
     // 简单输入类：boolean / number / text / longtext / time / date / datetime / password / select
-    this.container.querySelectorAll('.cfg-custom').forEach(el => {
+    $$('.cfg-custom', this.container).forEach((node) => {
+      const el = /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement} */ (node);
       el.addEventListener('change', () => {
         const key = el.dataset.key;
         let value;
         switch (el.dataset.type) {
           case 'boolean':
-            value = el.checked;
+            value = /** @type {HTMLInputElement} */ (el).checked;
             break;
           case 'number':
             value = parseFloat(el.value);
@@ -1399,9 +1403,9 @@ export default class SkinEditor {
     });
 
     // 密码显示/隐藏切换（仅改 input.type，不触发保存）
-    this.container.querySelectorAll('.cfg-password').forEach(pw => {
-      const input = pw.querySelector('.cfg-input');
-      const btn = pw.querySelector('.cfg-pw-toggle');
+    $$('.cfg-password', this.container).forEach(pw => {
+      const input = $input('.cfg-input', pw);
+      const btn = $button('.cfg-pw-toggle', pw);
       btn?.addEventListener('click', () => {
         const showing = input.type === 'text';
         input.type = showing ? 'password' : 'text';
@@ -1412,12 +1416,12 @@ export default class SkinEditor {
 
     // 文件/文件夹选择器：浏览 → 管理器后端弹系统对话框 → 选中即保存；
     // 清除 → 置空串保存。取消选择不做任何事（控件保持原值）
-    this.container.querySelectorAll('.cfg-pick').forEach(pick => {
+    $$('.cfg-pick', this.container).forEach(pick => {
       const key = pick.dataset.key;
-      const input = pick.querySelector('.cfg-pick-path');
+      const input = $input('.cfg-pick-path', pick);
       let filters = [];
       try { filters = JSON.parse(pick.dataset.filters || '[]'); } catch { /* 防御 */ }
-      pick.querySelector('.cfg-pick-btn')?.addEventListener('click', async () => {
+      $button('.cfg-pick-btn', pick)?.addEventListener('click', async () => {
         try {
           const path = await API.pickPath(pick.dataset.mode, filters);
           if (path) {
@@ -1428,15 +1432,16 @@ export default class SkinEditor {
           this.showToast(String(err), 'error');
         }
       });
-      pick.querySelector('.cfg-pick-clear')?.addEventListener('click', () => {
+      $button('.cfg-pick-clear', pick)?.addEventListener('click', () => {
         input.value = '';
         this.saveCustomSetting(key, '');
       });
     });
 
     // 滑动条：拖动中只更新显示，松手才保存
-    this.container.querySelectorAll('.cfg-custom-slider').forEach(el => {
-      const display = el.closest('.slider-row')?.querySelector('.slider-value');
+    $$('.cfg-custom-slider', this.container).forEach((node) => {
+      const el = /** @type {HTMLInputElement} */ (node);
+      const display = closestEl(el, '.slider-row')?.querySelector('.slider-value');
       el.addEventListener('input', () => {
         if (display) display.textContent = el.value;
       });
@@ -1450,10 +1455,10 @@ export default class SkinEditor {
     // 数字步进器：−/＋ 按 step 增减并夹取 min/max，点击即保存（控件态即时
     // 迁移；失败由 saveCustomSetting 整页 load 回滚）。小数位跟随 step，
     // 防 0.1+0.2 的浮点尾巴。
-    this.container.querySelectorAll('.cfg-stepper').forEach(group => {
-      const valEl = group.querySelector('.cfg-step-val');
-      const decBtn = group.querySelector('[data-dir="-1"]');
-      const incBtn = group.querySelector('[data-dir="1"]');
+    $$('.cfg-stepper', this.container).forEach(group => {
+      const valEl = $('.cfg-step-val', group);
+      const decBtn = $button('[data-dir="-1"]', group);
+      const incBtn = $button('[data-dir="1"]', group);
       const min = group.dataset.min === '' ? null : parseFloat(group.dataset.min);
       const max = group.dataset.max === '' ? null : parseFloat(group.dataset.max);
       const step = parseFloat(group.dataset.step) || 1;
@@ -1470,7 +1475,7 @@ export default class SkinEditor {
         decBtn.disabled = min !== null && n <= min;
         incBtn.disabled = max !== null && n >= max;
       };
-      group.querySelectorAll('.cfg-step-btn').forEach(btn => {
+      $$('.cfg-step-btn', group).forEach(btn => {
         btn.addEventListener('click', () => {
           let n = (parseFloat(valEl.textContent) || 0) + step * Number(btn.dataset.dir);
           if (min !== null) n = Math.max(min, n);
@@ -1484,11 +1489,11 @@ export default class SkinEditor {
     });
 
     // 多选开关（chips）：点击切换选中态，整体保存数组
-    this.container.querySelectorAll('.cfg-chips').forEach(group => {
-      group.querySelectorAll('.cfg-chip').forEach(chip => {
+    $$('.cfg-chips', this.container).forEach(group => {
+      $$('.cfg-chip', group).forEach(chip => {
         chip.addEventListener('click', () => {
           chip.classList.toggle('active');
-          const values = [...group.querySelectorAll('.cfg-chip.active')]
+          const values = [...$$('.cfg-chip.active', group)]
             .map(c => c.dataset.value);
           this.saveCustomSetting(group.dataset.key, values);
         });
@@ -1496,11 +1501,11 @@ export default class SkinEditor {
     });
 
     // 互斥开关组（segments）：组内只保留一个 active
-    this.container.querySelectorAll('.cfg-segments').forEach(group => {
-      group.querySelectorAll('.cfg-segment').forEach(seg => {
+    $$('.cfg-segments', this.container).forEach(group => {
+      $$('.cfg-segment', group).forEach(seg => {
         seg.addEventListener('click', () => {
           if (seg.classList.contains('active')) return;
-          group.querySelectorAll('.cfg-segment').forEach(s =>
+          $$('.cfg-segment', group).forEach(s =>
             s.classList.toggle('active', s === seg));
           this.saveCustomSetting(group.dataset.key, seg.dataset.value);
         });
@@ -1512,21 +1517,21 @@ export default class SkinEditor {
     // 在运行时 152 即调即 AbortError——两路全灭，定案不提供应用内吸管、
     // 等常青运行时自修（事故依据见关键机制「调色板屏幕取色」条目）
     // 透明度是独立轴——换色保留当前透明度；存储时 100% 写 #rrggbb，否则 #rrggbbaa
-    this.container.querySelectorAll('.cfg-palette').forEach(pal => {
+    $$('.cfg-palette', this.container).forEach(pal => {
       const key = pal.dataset.key;
-      const customInput = pal.querySelector('.cfg-palette-custom');
-      const alphaEl = pal.querySelector('.cfg-alpha');
-      const alphaVal = pal.querySelector('.cfg-alpha-val');
+      const customInput = $input('.cfg-palette-custom', pal);
+      const alphaEl = $input('.cfg-alpha', pal);
+      const alphaVal = $('.cfg-alpha-val', pal);
       const currentColor = () => composeHexColor(customInput.value, parseInt(alphaEl.value, 10));
       const syncSwatches = (rgb) => {
-        pal.querySelectorAll('.cfg-swatch').forEach(sw =>
+        $$('.cfg-swatch', pal).forEach(sw =>
           sw.classList.toggle('active',
             parseHexColor(sw.dataset.value).rgb.toLowerCase() === rgb.toLowerCase()));
       };
       const syncGradient = () => {
         alphaEl.style.background = `linear-gradient(90deg, transparent, ${customInput.value})`;
       };
-      pal.querySelectorAll('.cfg-swatch').forEach(sw => {
+      $$('.cfg-swatch', pal).forEach(sw => {
         sw.addEventListener('click', () => {
           const rgb = parseHexColor(sw.dataset.value).rgb;
           if (customInput) customInput.value = rgb;
@@ -1549,9 +1554,9 @@ export default class SkinEditor {
     });
 
     // 时间范围：起止任一变化即保存；起晚于止时自动调换
-    this.container.querySelectorAll('.cfg-timerange').forEach(tr => {
-      const startEl = tr.querySelector('.cfg-tr-start');
-      const endEl = tr.querySelector('.cfg-tr-end');
+    $$('.cfg-timerange', this.container).forEach(tr => {
+      const startEl = $input('.cfg-tr-start', tr);
+      const endEl = $input('.cfg-tr-end', tr);
       const onChange = () => {
         // 输入框 "YYYY-MM-DDTHH:MM:SS" ↔ 存储 "YYYY-MM-DD HH:MM:SS"
         let start = (startEl.value || '').replace('T', ' ');
@@ -1571,11 +1576,11 @@ export default class SkinEditor {
     // 任务列表：行 = 单个文本输入
     this.bindListControl('.cfg-tasklist', {
       onChange: (e, save) => {
-        if (e.target.classList.contains('task-input')) save();
+        if (elOf(e).classList.contains('task-input')) save();
       },
-      rowToItem: (r) => r.querySelector('.task-input').value,
+      rowToItem: (r) => $input('.task-input', r).value,
       keepItem: (v) => v.trim() !== '',
-      rowEmpty: (r) => r.querySelector('.task-input').value.trim() === '',
+      rowEmpty: (r) => $input('.task-input', r).value.trim() === '',
       renderEmptyRow: () => this.renderTaskRow(''),
       focusSelector: '.task-input',
     });
@@ -1583,19 +1588,19 @@ export default class SkinEditor {
     // 待办任务列表：行 = 勾选框 + 文本；勾选切换 done 态
     this.bindListControl('.cfg-todolist', {
       onChange: (e, save) => {
-        if (e.target.classList.contains('todo-check')) {
-          e.target.closest('.task-row').classList.toggle('done', e.target.checked);
+        if (elOf(e).classList.contains('todo-check')) {
+          closestEl(elOf(e), '.task-row').classList.toggle('done', inputOf(e).checked);
           save();
-        } else if (e.target.classList.contains('task-input')) {
+        } else if (elOf(e).classList.contains('task-input')) {
           save();
         }
       },
       rowToItem: (r) => ({
-        text: r.querySelector('.task-input').value,
-        done: r.querySelector('.todo-check').checked,
+        text: $input('.task-input', r).value,
+        done: $input('.todo-check', r).checked,
       }),
       keepItem: (it) => it.text.trim() !== '',
-      rowEmpty: (r) => r.querySelector('.task-input').value.trim() === '',
+      rowEmpty: (r) => $input('.task-input', r).value.trim() === '',
       renderEmptyRow: () => this.renderTodoRow('', false),
       focusSelector: '.task-input',
     });
@@ -1603,18 +1608,18 @@ export default class SkinEditor {
     // 日期任务列表：行 = 日期时间 + 任务文本
     this.bindListControl('.cfg-datetasklist', {
       onChange: (e, save) => {
-        if (e.target.classList.contains('dt-time') ||
-            e.target.classList.contains('dt-text')) save();
+        if (elOf(e).classList.contains('dt-time') ||
+            elOf(e).classList.contains('dt-text')) save();
       },
       // 输入框 "YYYY-MM-DDTHH:MM:SS" → 存储 "YYYY-MM-DD HH:MM:SS"
       rowToItem: (r) => ({
-        time: (r.querySelector('.dt-time').value || '').replace('T', ' '),
-        text: r.querySelector('.dt-text').value,
+        time: ($input('.dt-time', r).value || '').replace('T', ' '),
+        text: $input('.dt-text', r).value,
       }),
       // 时间与内容都空的行不落盘
       keepItem: (it) => it.time.trim() !== '' || it.text.trim() !== '',
-      rowEmpty: (r) => !r.querySelector('.dt-time').value &&
-        r.querySelector('.dt-text').value.trim() === '',
+      rowEmpty: (r) => !$input('.dt-time', r).value &&
+        $input('.dt-text', r).value.trim() === '',
       renderEmptyRow: () => this.renderDateTaskRow('', ''),
       focusSelector: '.dt-text',
     });
@@ -1628,16 +1633,16 @@ export default class SkinEditor {
     const { onChange, rowToItem, keepItem, rowEmpty, renderEmptyRow, focusSelector } = opts;
     this.container.querySelectorAll(selector).forEach(list => {
       const key = list.dataset.key;
-      const rowsEl = list.querySelector('.task-rows');
-      const addBtn = list.querySelector('.task-add');
+      const rowsEl = $('.task-rows', list);
+      const addBtn = $button('.task-add', list);
       const updateAddBtn = () => {
         if (addBtn) addBtn.style.display =
-          rowsEl.querySelectorAll('.task-row').length >= MAX_TASKS ? 'none' : '';
+          $$('.task-row', rowsEl).length >= MAX_TASKS ? 'none' : '';
       };
       const save = () => {
         // 快照保存时刻的行：add 按钮在 API 返回前新加的空行不在快照内，
         // 防止下方清理把刚添加的行误删（blur→change→save 与 click 的竞态）
-        const rowsAtSave = [...rowsEl.querySelectorAll('.task-row')];
+        const rowsAtSave = [...$$('.task-row', rowsEl)];
         const items = rowsAtSave.map(rowToItem).filter(keepItem);
         this.saveCustomSetting(key, items).then(() => {
           // 后端会剔除空行 —— 同步移除快照内的本地空行
@@ -1649,10 +1654,10 @@ export default class SkinEditor {
       };
       list.addEventListener('change', (e) => onChange(e, save));
       list.addEventListener('click', (e) => {
-        if (e.target.classList.contains('task-del')) {
-          e.target.closest('.task-row').remove();
+        if (elOf(e).classList.contains('task-del')) {
+          closestEl(elOf(e), '.task-row').remove();
           save();
-        } else if (e.target.classList.contains('task-add')) {
+        } else if (elOf(e).classList.contains('task-add')) {
           // 只加本地行，输入失焦（change）后才落盘
           rowsEl.insertAdjacentHTML('beforeend', renderEmptyRow());
           updateAddBtn();

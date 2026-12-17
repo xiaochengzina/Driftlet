@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * install-wizard.js — .dskin 双击安装的引导页
  *
@@ -7,13 +8,14 @@
  */
 import API from './api.js';
 import { t } from './i18n.js';
-import { esc, dispName, dispDesc } from './dom.js';
+import { esc, dispName, dispDesc, $, $button } from './dom.js';
 import { renderPermsHTML } from './perms.js';
 
 export default class InstallWizard {
   /**
-   * @param {{ onClose: (result: { skinId: string } | null) => void }} callbacks
+   * @param {{ onClose?: (result: { skinId: string } | null) => void }} [callbacks]
    *   onClose 在引导页销毁时调用；安装成功过则带上 skinId，否则为 null。
+   *   刻意标可选——构造允许 `new InstallWizard()`，缺省走空实现。
    */
   constructor({ onClose } = {}) {
     this.onClose = onClose || (() => {});
@@ -44,7 +46,7 @@ export default class InstallWizard {
     // 会重写 #app.innerHTML，挂在里面会被静默销毁，detached DOM 继续空转
     document.body.appendChild(this.overlay);
 
-    this.overlay.querySelector('.wizard-close').onclick = () => this.close();
+    $button('.wizard-close', this.overlay).onclick = () => this.close();
     this._inspect(packagePath);
   }
 
@@ -63,7 +65,7 @@ export default class InstallWizard {
   }
 
   get body() {
-    return this.overlay?.querySelector('#wizard-body');
+    return (this.overlay ? $('#wizard-body', this.overlay) : null);
   }
 
   // ── 状态 1：检查中 ──
@@ -136,8 +138,8 @@ export default class InstallWizard {
         </div>
       </div>`;
 
-    this.body.querySelector('[data-act="cancel"]').onclick = () => this.close();
-    this.body.querySelector('[data-act="go"]').onclick = () => this._install(packagePath, info);
+    $('[data-act="cancel"]', this.body).onclick = () => this.close();
+    $('[data-act="go"]', this.body).onclick = () => this._install(packagePath, info);
   }
 
   // 权限声明列表的渲染已收编为 src/js/perms.js 单一口源
@@ -183,8 +185,8 @@ export default class InstallWizard {
         </div>
       </div>`;
 
-    this.body.querySelector('[data-act="done"]').onclick = () => this.close();
-    const loadBtn = this.body.querySelector('[data-act="load"]');
+    $('[data-act="done"]', this.body).onclick = () => this.close();
+    const loadBtn = $button('[data-act="load"]', this.body);
     loadBtn.onclick = async () => {
       const gen = this._gen;
       loadBtn.disabled = true;
@@ -220,7 +222,7 @@ export default class InstallWizard {
           <button class="confirm-btn primary" data-act="close">${t('common.close')}</button>
         </div>
       </div>`;
-    this.body.querySelector('[data-act="close"]').onclick = () => this.close();
+    $('[data-act="close"]', this.body).onclick = () => this.close();
   }
 
   _renderStatus(text, sub) {
