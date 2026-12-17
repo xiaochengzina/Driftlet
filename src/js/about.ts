@@ -1,6 +1,5 @@
-// @ts-check
 /**
- * about.js — 关于面板（功能面板模板实例：panel-head/副题 + panel-body；
+ * about.ts — 关于面板（功能面板模板实例：panel-head/副题 + panel-body；
  *            导航栏功能预留位的第二个落地功能，布局方案同款落位）
  *
  * 内容：品牌区（logo + 名称 + 副题 + 版本芯片）、仓库地址（公开仓库，
@@ -16,25 +15,17 @@ import { esc, bindEsc, closeOnMaskClick, $, $button } from './dom';
 import { checkUpdatesManual } from './update-check';
 
 export default class AboutPanel {
-  /** @type {HTMLElement | null} */
-  overlay = null;
-  /** @type {(() => void) | null} */
-  _unbindEsc = null;
-  /** @type {string | null} */
-  _version = null;
-  constructor() {
-    this.overlay = null;
-    this._unbindEsc = null;
-    this._version = null;
-  }
+  overlay: HTMLElement | null = null;
+  _unbindEsc: (() => void) | null = null;
+  _version: string | null = null;
 
-  async open() {
+  async open(): Promise<void> {
     if (this.overlay) return; // 防叠开
     if (!this._version) this._version = await getVersion().catch(() => '');
     this.render();
   }
 
-  close() {
+  close(): void {
     this._unbindEsc?.();
     this._unbindEsc = null;
     this.overlay?.remove();
@@ -44,7 +35,7 @@ export default class AboutPanel {
   // 用户协议全文：叠一层宽面板（与更新对话框叠放同模式）；文本按界面语言
   // 现取（后端按语言给对应版本，与安装器许可页同一对语言文件）——不缓存，
   // 语言切换后再开自动跟随
-  async showAgreement() {
+  async showAgreement(): Promise<void> {
     const overlay = document.createElement('div');
     overlay.className = 'confirm-overlay';
     overlay.innerHTML = `
@@ -89,7 +80,7 @@ export default class AboutPanel {
     }
   }
 
-  render() {
+  render(): void {
     const overlay = document.createElement('div');
     overlay.className = 'confirm-overlay';
     overlay.innerHTML = `
