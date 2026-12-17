@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * api.js — Tauri IPC wrapper
  * Uses @tauri-apps/api v2 for all communication with the Rust backend.

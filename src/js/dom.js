@@ -32,6 +32,46 @@ export function $$(sel, root = document) {
   return Array.from(root.querySelectorAll(sel)).map((el) => /** @type {HTMLElement} */ (el));
 }
 
+// 下面三个按「元素种类」取值，避免每个调用点写 `/** @type {HTMLInputElement} */`
+// 断言：.value/.checked 只在 HTMLInputElement 上，.disabled 在按钮上而非
+// 泛型 HTMLElement——用错了类型等于把真问题盖住，所以宁可多三个具名助手。
+
+/**
+ * @param {string} sel
+ * @param {ParentNode} [root]
+ * @returns {HTMLInputElement | null}
+ */
+export function $input(sel, root = document) {
+  return /** @type {HTMLInputElement | null} */ (root.querySelector(sel));
+}
+
+/**
+ * @param {string} sel
+ * @param {ParentNode} [root]
+ * @returns {HTMLSelectElement | null}
+ */
+export function $select(sel, root = document) {
+  return /** @type {HTMLSelectElement | null} */ (root.querySelector(sel));
+}
+
+/**
+ * @param {string} sel
+ * @param {ParentNode} [root]
+ * @returns {HTMLButtonElement | null}
+ */
+export function $button(sel, root = document) {
+  return /** @type {HTMLButtonElement | null} */ (root.querySelector(sel));
+}
+
+/**
+ * @param {string} sel
+ * @param {ParentNode} [root]
+ * @returns {HTMLTextAreaElement | null}
+ */
+export function $text(sel, root = document) {
+  return /** @type {HTMLTextAreaElement | null} */ (root.querySelector(sel));
+}
+
 /** HTML 文本转义：& < > 转义，引号保留（故不能直接用于属性值，用 escAttr） */
 export function esc(str) {
   const div = document.createElement('div');
