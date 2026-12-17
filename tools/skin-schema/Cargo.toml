@@ -9,7 +9,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 前端 IPC 载荷类型生成：本 crate 是依赖，宿主测试构建不会以 cfg(test) 编译它，
 # 故 TS 派生无条件启用（ts-rs 只加 impl，不产出运行时代码，release 里被消除）。
-ts-rs = "12"
+# no-serde-warnings：本 crate 的 skin.json 兼容字段用 serde `alias`（只影响反序列化，
+# TS 侧无需知道），ts-rs 认不得该键会在每次构建打 4 条「failed to parse serde
+# attribute」伪告警——它不是 rustc 诊断，-D warnings 拦不到，只会污染日志。
+ts-rs = { version = "12", features = ["no-serde-warnings"] }
 
 [lib]
 name = "skin_schema"

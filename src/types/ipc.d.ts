@@ -26,4 +26,7 @@ declare global {
   type GpuAdapterItem = import("../js/types/gen/GpuAdapterItem").GpuAdapterItem;
   type PrinterItem = import("../js/types/gen/PrinterItem").PrinterItem;
   type AppConfig = import("../js/types/gen/AppConfig").AppConfig;
+  type BatchOutcome = import("../js/types/gen/BatchOutcome").BatchOutcome;
+  type ImportOutcome = import("../js/types/gen/ImportOutcome").ImportOutcome;
+  type TitlebarWarnings = import("../js/types/gen/TitlebarWarnings").TitlebarWarnings;
 }

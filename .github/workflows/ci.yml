@@ -58,8 +58,14 @@ jobs:
           cargo test --manifest-path tools/skin-schema/Cargo.toml
       # 前端 IPC 载荷类型由 ts-rs 从 Rust 生成（cargo test 顺带导出到 src/js/types/gen）。
       # 改了结构体却没提交生成物 → 这里红，前端类型不会悄悄落后于后端。
+      # 用 status 而非 diff：新增派生会让生成物是「未跟踪」文件，diff 看不见它。
       - name: IPC bindings up to date
-        run: git diff --exit-code -- src/js/types/gen
+        run: |
+          test -z "$(git status --porcelain -- src/js/types/gen)" || {
+            git status --porcelain -- src/js/types/gen
+            echo '::error::src/js/types/gen 与 Rust 结构体不一致，提交 cargo test 生成的 .ts'
+            exit 1
+          }
       # 清单契约由 tools/skin-schema 单点承载（宿主与 pack-skin 同依赖它），
       # 不存在需要人肉对拍的镜像；这里只证明打包端可构建。
       - name: pack-skin builds

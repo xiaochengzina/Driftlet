@@ -488,6 +488,8 @@ pub(crate) async fn run_skins_concurrent(
 }
 
 /// 批量加载/卸载的返回（组批量操作的计数反馈）
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(serde::Serialize)]
 pub struct BatchOutcome {
     pub ok: u32,
@@ -2232,6 +2234,8 @@ pub async fn import_config(
 
 /// import_config 的返回：选择性导入的实际结果（全量导入时两字段为空——
 /// 全量语义是整体替换，无需逐皮反馈）
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(serde::Serialize)]
 pub struct ImportOutcome {
     pub imported: Vec<String>,
@@ -3018,6 +3022,8 @@ pub fn set_update_check(
 /// 地板）。两者都是进程/系统级静态事实——提权在进程启动时固定、运行时
 /// 版本随系统装态——管理器建窗时查一次即可；可见性另由前端按
 /// config.titlebar_warnings 开关门控（关闭时前端不渲染，本命令照常可查）。
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(serde::Serialize)]
 pub struct TitlebarWarnings {
     pub running_elevated: bool,
