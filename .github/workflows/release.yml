@@ -1,43 +1,31 @@
 name: Release
 
-# 发布候选构建 + 可选代码签名（SignPath Foundation）。开发、发布同在本仓库同一条
-# main 线上（不再有独立的开发仓库），触发方式与产物口径见下。
+# 发布候选构建。开发、发布同在本仓库同一条 main 线上。
 #
 # 触发方式：仅手动（workflow_dispatch）。流程：
 #   1. 仓库卫生闸门（版本号四处一致 + i18n + 双版文档，同 ci.yml 一份脚本）
 #   2. 前端构建 + 后端测试 + tauri build 出 NSIS 安装包 ×2（标准版 + 离线版
 #      ——离线版经 tauri.offline.conf.json 覆盖内嵌 WebView2 完整运行时，
 #      面向无网络机器；应用内更新仍只下载标准版）
-#   3. 上传未签名安装包为 workflow artifact（SignPath 可验证来源的前提）
-#   4. 满足两个条件才提交签名请求（否则跳过，产物即未签名包）：
-#      - 运行在本仓库 xiaochengzina/Driftlet（SignPath 签名绑定公开可验证构建；
-#        在 fork/镜像上跑只能构建，不会也不应签名）
-#      - 仓库变量 SIGNPATH_ENABLED = true（SignPath 审批通过、后台配置完成后开启）
-#   5. 签名完成（后台人工审批，最长等 1 小时）→ 计算已签名包 SHA-256 → 上传
+#   3. 两个包各算 SHA-256 并上传为 workflow artifact——发布前从这里下载产物
+#      实机过一遍，再上传到 GitHub Release
+#   4. run 摘要写出两个包的 SHA-256；release notes 末尾的 `SHA256:` 一行填
+#      **标准版**那个，应用内更新下载校验的就是它
 #
 # 发布动作（gh release create / 上传资产）不在本工作流内——见
-# docs/架构与机制总览.md §13（中文版）：下载已签名产物、实机过一遍后手动发 release。
+# docs/架构与机制总览.md §13（中文版）：下载产物、实机过一遍后手动发 release。
 #
-# SignPath 侧一次性配置（后台 UI，非本文件）：
-#   Organization 接入 Trusted Build System "GitHub.com" 并 link 到 Project；
-#   Artifact Configuration 根元素为单文件 <file> + <authenticode-sign>
-#   （本工作流以 archive: false 上传原始 exe，配合 skip-decompress: true），
-#   且文件名模式需同时覆盖 *setup.exe 与 *setup-offline.exe（两个签名请求）；
-#   元数据限制：product name = "Driftlet"（NSIS 模板已写 VIAddVersionKey）。
-#
-# 需要在本仓库设置的机密/变量（GitHub Settings，不落任何文件）：
-#   secrets.SIGNPATH_API_TOKEN        —— SignPath 用户的 API token（submitter 权限）
-#   vars.SIGNPATH_ORGANIZATION_ID     —— SignPath 组织 ID
-#   vars.SIGNPATH_PROJECT_SLUG        —— SignPath 项目 slug
-#   vars.SIGNPATH_SIGNING_POLICY_SLUG —— 如 release-signing
-#   vars.SIGNPATH_ENABLED             —— 上述就绪后置 "true"
+# 代码签名：SignPath 申请已被拒（d99855a），6 个签名相关步骤已于 2026-12-17 从本
+# 文件整体移除；将来批下来要从 git 历史恢复（原实现见 7b630c6 起的版本，含
+# SIGNPATH_ENABLED 门控、两个签名请求、已签名包 SHA-256 计算与 SignPath 后台的
+# 一次性配置说明）。
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: read   # SignPath connector 校验 workflow run 来源元数据用
+  actions: read   # 上传安装包 artifact 与写 run 摘要用
 
 concurrency:
   group: release
@@ -117,11 +105,9 @@ jobs:
           "exe_path=$dst" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "sha256_unsigned_offline=$hash" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      # SignPath 可验证来源的硬性前提：待签名产物必须先作为 workflow artifact 落在
-      # GitHub 服务器上，签名请求凭 artifact-id 引用它。archive: false = 原始 exe
-      # 直传（不打 zip），对应 SignPath 侧 <file> 型 artifact configuration。
+      # 产物以 workflow artifact 交付：发布前从这里下载两个包实机验证，再上传到
+      # GitHub Release。archive: false = 原始 exe 直传（不打 zip），下载即用。
       - name: Upload unsigned installer artifact
-        id: upload
         uses: actions/upload-artifact@v7
         with:
           name: driftlet-setup-unsigned
@@ -130,92 +116,10 @@ jobs:
           retention-days: 14
 
       - name: Upload unsigned offline installer artifact
-        id: upload_offline
         uses: actions/upload-artifact@v7
         with:
           name: driftlet-setup-offline-unsigned
           path: ${{ steps.locate_offline.outputs.exe_path }}
-          archive: false
-          retention-days: 14
-
-      - name: Submit signing request (SignPath)
-        id: signpath
-        if: github.repository == 'xiaochengzina/Driftlet' && vars.SIGNPATH_ENABLED == 'true'
-        uses: signpath/github-action-submit-signing-request@v2
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
-          wait-for-completion: true
-          # 签名请求需人工在 SignPath 后台批准（条款强制的 Approver 闸门），
-          # 默认 600s 对人工操作太紧，放宽到 1 小时；超时仅工作流失败，
-          # 请求仍在 SignPath 后台，可批准后从其 UI / PowerShell 取回已签名包。
-          wait-for-completion-timeout-in-seconds: 3600
-          output-artifact-directory: signed
-          skip-decompress: true
-
-      # 第二个签名请求（离线版）：SignPath 侧的 artifact configuration 需覆盖
-      # *setup-offline.exe 文件名模式（一次性配置，在 SignPath 后台完成，不落仓库）
-      - name: Submit offline signing request (SignPath)
-        id: signpath_offline
-        if: github.repository == 'xiaochengzina/Driftlet' && vars.SIGNPATH_ENABLED == 'true'
-        uses: signpath/github-action-submit-signing-request@v2
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          github-artifact-id: ${{ steps.upload_offline.outputs.artifact-id }}
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3600
-          output-artifact-directory: signed-offline
-          skip-decompress: true
-
-      - name: Compute SHA-256 of signed installer and upload
-        if: github.repository == 'xiaochengzina/Driftlet' && vars.SIGNPATH_ENABLED == 'true'
-        shell: pwsh
-        id: signed
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $signedExe = Get-ChildItem signed -Filter *.exe -Recurse | Select-Object -First 1
-          if (-not $signedExe) { Write-Error "signed artifact not found under signed/"; exit 1 }
-          $hash = (Get-FileHash $signedExe.FullName -Algorithm SHA256).Hash.ToLower()
-          Write-Host "signed exe: $($signedExe.FullName)"
-          Write-Host "signed sha256: $hash"
-          "exe_path=$($signedExe.FullName)" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          "sha256_signed=$hash" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
-      - name: Compute SHA-256 of signed offline installer and upload
-        if: github.repository == 'xiaochengzina/Driftlet' && vars.SIGNPATH_ENABLED == 'true'
-        shell: pwsh
-        id: signed_offline
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $signedExe = Get-ChildItem signed-offline -Filter *.exe -Recurse | Select-Object -First 1
-          if (-not $signedExe) { Write-Error "signed offline artifact not found under signed-offline/"; exit 1 }
-          $hash = (Get-FileHash $signedExe.FullName -Algorithm SHA256).Hash.ToLower()
-          Write-Host "signed offline exe: $($signedExe.FullName)"
-          Write-Host "signed offline sha256: $hash"
-          "exe_path=$($signedExe.FullName)" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          "sha256_signed_offline=$hash" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
-      - name: Upload signed installer artifact
-        if: github.repository == 'xiaochengzina/Driftlet' && vars.SIGNPATH_ENABLED == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: driftlet-setup-signed
-          path: ${{ steps.signed.outputs.exe_path }}
-          archive: false
-          retention-days: 14
-
-      - name: Upload signed offline installer artifact
-        if: github.repository == 'xiaochengzina/Driftlet' && vars.SIGNPATH_ENABLED == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: driftlet-setup-offline-signed
-          path: ${{ steps.signed_offline.outputs.exe_path }}
           archive: false
           retention-days: 14
 
@@ -226,21 +130,13 @@ jobs:
           $v = '${{ steps.version.outputs.version }}'
           $unsigned = '${{ steps.locate.outputs.sha256_unsigned }}'
           $unsignedOffline = '${{ steps.locate_offline.outputs.sha256_unsigned_offline }}'
-          $signed = '${{ steps.signed.outputs.sha256_signed }}'
-          $signedOffline = '${{ steps.signed_offline.outputs.sha256_signed_offline }}'
           $md = @()
           $md += "## Driftlet $v 发布候选"
           $md += ""
-          $md += "- 未签名包 SHA-256：``$unsigned``（artifact ``driftlet-setup-unsigned``）"
-          $md += "- 未签名**离线版**（内嵌 WebView2 运行时）SHA-256：``$unsignedOffline``（artifact ``driftlet-setup-offline-unsigned``）"
-          if ($signed) {
-            $md += "- **已签名包 SHA-256：``$signed``（artifact ``driftlet-setup-signed``）**"
-            $md += "- **已签名离线版 SHA-256：``$signedOffline``（artifact ``driftlet-setup-offline-signed``）**"
-            $md += ""
-            $md += "release notes 末尾的 ``SHA256:`` 一行必须填**已签名包**的哈希——应用内更新下载的就是它。"
-          } else {
-            $md += "- 签名未执行（非本仓库，或 ``vars.SIGNPATH_ENABLED`` 未开启）：发布只能用未签名包，notes 的 ``SHA256:`` 填未签名哈希。"
-          }
+          $md += "- 安装包 SHA-256：``$unsigned``（artifact ``driftlet-setup-unsigned``）"
+          $md += "- 离线版（内嵌 WebView2 运行时）SHA-256：``$unsignedOffline``（artifact ``driftlet-setup-offline-unsigned``）"
+          $md += ""
+          $md += "包未代码签名：release notes 末尾的 ``SHA256:`` 一行填**安装包**那个哈希——应用内更新下载校验的就是它。"
           $md += ""
           $md += "下一步（手动）：下载产物 → 实机把主要路径过一遍 → ``gh release create``（见 docs/架构与机制总览.md §13）。"
           $md -join "`n" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8
