@@ -16,7 +16,7 @@ import API from './api';
 import showToast from './toast';
 import type { ToastType } from './toast';
 import { t } from './i18n';
-import { esc, escAttr, confirmDialog, bindEsc, closeOnMaskClick, $, $input, $button, closestEl, elOf, formOf } from './dom';
+import { esc, escAttr, confirmDialog, bindEsc, closeOnMaskClick, $, $input, $button, closestEl, formOf, targetOf } from './dom';
 
 // Feather 细线条图标（stroke 语系与组菜单 / 工具栏同族；颜色全部
 // currentColor 随按钮状态走）
@@ -130,7 +130,7 @@ export default class LayoutPanel {
     list.addEventListener('click', (e) => {
       // 行内 [data-act] 全是 <button>（apply/overwrite/rename/delete 与
       // 重命名 ✓/✕）；实例检查代替 cast，忙态禁用与 dataset 都按按钮取
-      const hit = closestEl(elOf(e), '[data-act]');
+      const hit = closestEl(targetOf(e), '[data-act]');
       if (!(hit instanceof HTMLButtonElement)) return;
       const btn = hit;
       const id = closestEl(btn, '.layout-row')?.dataset.layoutId;
@@ -150,18 +150,18 @@ export default class LayoutPanel {
     });
     // 行内重命名：Enter 提交 / Esc 取消 / blur 提交（与分组编辑同键位语义）
     list.addEventListener('keydown', (e) => {
-      if (!elOf(e).classList.contains('layout-rename-input')) return;
-      const id = closestEl(elOf(e), '.layout-row')?.dataset.layoutId;
+      if (!targetOf(e).classList.contains('layout-rename-input')) return;
+      const id = closestEl(targetOf(e), '.layout-row')?.dataset.layoutId;
       if (e.key === 'Enter') { e.preventDefault(); this.commitRename(id, formOf(e).value); }
       else if (e.key === 'Escape') { e.preventDefault(); this._renamingId = null; this.rerender(); }
     });
     list.addEventListener('focusout', (e) => {
-      if (elOf(e).classList.contains('layout-rename-input')) {
+      if (targetOf(e).classList.contains('layout-rename-input')) {
         // 焦点移向 ✓/✕ 时交给按钮的 click 处理——否则 blur 先触发一次
         // 提交，点 ✕ 取消也会先把名字存上（顺序坑）
         const to = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null;
         if (to?.closest('.layout-icon-btn')) return;
-        const id = closestEl(elOf(e), '.layout-row')?.dataset.layoutId;
+        const id = closestEl(targetOf(e), '.layout-row')?.dataset.layoutId;
         if (id && this._renamingId === id) this.commitRename(id, formOf(e).value);
       }
     });

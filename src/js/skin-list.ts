@@ -6,7 +6,7 @@ import showToast from './toast';
 import { t } from './i18n';
 import type { MessageKey } from './i18n';
 import type { ToastType } from './toast';
-import { esc, escAttr, dispName, skinStatus, confirmDialog, bindEsc, closeOnMaskClick, $, $$, $button, $input, closestEl, elOf } from './dom';
+import { esc, escAttr, dispName, skinStatus, confirmDialog, bindEsc, closeOnMaskClick, $, $$, $button, $input, closestEl, targetOf } from './dom';
 
 /** 组 ⋯ 菜单里的批量动作（菜单项 data-act 与目标态判定的取值域） */
 type GroupBatchAction = 'load' | 'unload' | 'hide' | 'show';
@@ -59,7 +59,7 @@ export default class SkinList {
     // 菜单的文档级关闭路径（实例外壳重绘不换 document，一次注册即可）：
     // 点菜单外 / Esc 关闭；⋯ 钮自身的点击已 stopPropagation，不走这里
     document.addEventListener('click', (e) => {
-      if (this._groupMenuEl && !closestEl(elOf(e), '.group-menu')) this.closeGroupMenu();
+      if (this._groupMenuEl && !closestEl(targetOf(e), '.group-menu')) this.closeGroupMenu();
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this._groupMenuEl) this.closeGroupMenu();
@@ -578,7 +578,7 @@ export default class SkinList {
   bindCards(): void {
     $$('.skin-card', this.container).forEach(card => {
       card.addEventListener('click', (e) => {
-        if (closestEl(elOf(e), '.load-btn') || closestEl(elOf(e), '.skin-delete-btn')) return;
+        if (closestEl(targetOf(e), '.load-btn') || closestEl(targetOf(e), '.skin-delete-btn')) return;
         this.select(card.dataset.skinId);
       });
     });
@@ -624,7 +624,7 @@ export default class SkinList {
     // 组头：点击折叠/展开（点在 ⋯ 上不触发；未分组虚拟组不可折叠）
     $$('.group-header', this.container).forEach(header => {
       header.addEventListener('click', (e) => {
-        if (closestEl(elOf(e), '.group-more')) return;
+        if (closestEl(targetOf(e), '.group-more')) return;
         const gid = header.dataset.groupId;
         if (!gid) return;
         this.toggleGroupCollapsed(gid);

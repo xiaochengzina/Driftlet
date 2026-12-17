@@ -23,7 +23,7 @@ const MIN_ZOOM_PCT = 50;      // MIN_ZOOM（0.5）
 const MAX_ZOOM_PCT = 200;     // MAX_ZOOM（2.0）
 const MIN_OPACITY_PCT = 10;   // MIN_OPACITY（0.1）
 import { t } from './i18n';
-import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture, pickLocalized, isFormElement, $, $$, $input, $button, buttonOf, elOf, closestEl, inputOf } from './dom';
+import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture, pickLocalized, isFormElement, $, $$, $input, $button, buttonOf, closestEl, inputOf, targetOf } from './dom';
 import type { FormElement, HotkeyBinding } from './dom';
 import type { ToastType } from './toast';
 import { renderPermChipsHTML } from './perms';
@@ -1635,7 +1635,7 @@ export default class SkinEditor {
     // 任务列表：行 = 单个文本输入
     this.bindListControl('.cfg-tasklist', {
       onChange: (e: Event, save: () => void) => {
-        if (elOf(e).classList.contains('task-input')) save();
+        if (targetOf(e).classList.contains('task-input')) save();
       },
       rowToItem: (r: HTMLElement) => $input('.task-input', r)?.value ?? '',
       keepItem: (v: string) => v.trim() !== '',
@@ -1647,10 +1647,10 @@ export default class SkinEditor {
     // 待办任务列表：行 = 勾选框 + 文本；勾选切换 done 态
     this.bindListControl('.cfg-todolist', {
       onChange: (e: Event, save: () => void) => {
-        if (elOf(e).classList.contains('todo-check')) {
-          closestEl(elOf(e), '.task-row').classList.toggle('done', inputOf(e).checked);
+        if (targetOf(e).classList.contains('todo-check')) {
+          closestEl(targetOf(e), '.task-row').classList.toggle('done', inputOf(e).checked);
           save();
-        } else if (elOf(e).classList.contains('task-input')) {
+        } else if (targetOf(e).classList.contains('task-input')) {
           save();
         }
       },
@@ -1667,8 +1667,8 @@ export default class SkinEditor {
     // 日期任务列表：行 = 日期时间 + 任务文本
     this.bindListControl('.cfg-datetasklist', {
       onChange: (e: Event, save: () => void) => {
-        if (elOf(e).classList.contains('dt-time') ||
-            elOf(e).classList.contains('dt-text')) save();
+        if (targetOf(e).classList.contains('dt-time') ||
+            targetOf(e).classList.contains('dt-text')) save();
       },
       // 输入框 "YYYY-MM-DDTHH:MM:SS" → 存储 "YYYY-MM-DD HH:MM:SS"
       rowToItem: (r: HTMLElement) => ({
@@ -1713,10 +1713,10 @@ export default class SkinEditor {
       };
       list.addEventListener('change', (e) => onChange(e, save));
       list.addEventListener('click', (e) => {
-        if (elOf(e).classList.contains('task-del')) {
-          closestEl(elOf(e), '.task-row').remove();
+        if (targetOf(e).classList.contains('task-del')) {
+          closestEl(targetOf(e), '.task-row').remove();
           save();
-        } else if (elOf(e).classList.contains('task-add')) {
+        } else if (targetOf(e).classList.contains('task-add')) {
           // 只加本地行，输入失焦（change）后才落盘
           rowsEl.insertAdjacentHTML('beforeend', renderEmptyRow());
           updateAddBtn();

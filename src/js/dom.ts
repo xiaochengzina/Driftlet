@@ -84,6 +84,18 @@ export function elOf(e: Event): HTMLElement {
 }
 
 /**
+ * 事件**目标**元素——与 elOf 刻意相反。
+ *
+ * 委托监听（监听挂在容器上、判断被点什么的那一枚）必须读 target：
+ * 派发期间 currentTarget 恒等于容器，用 elOf 会让 `classList.contains(...)`
+ * 与 `closest(...)` 全部落空，按钮静默失效（曾在布局行操作、皮肤列表卡片、
+ * 任务列表增删三处踩过）。监听器就绑在目标元素自身上时才用 elOf。
+ */
+export function targetOf(e: Event): HTMLElement {
+  return e.target as HTMLElement;
+}
+
+/**
  * closest() 返回 Element，取 dataset/classList/onclick 会报错；本项目的祖先
  * 恒为 HTML 元素，故收口成助手，避免每处写 cast。
  */
@@ -289,9 +301,12 @@ export function confirmDialog({ title, bodyHtml, hint, confirmText, danger = fal
   const unbindEsc = bindEsc(close);
   closeOnMaskClick(overlay, close);
 
-  const cancelBtn = $button('.confirm-btn.cancel');
+  // 必须限定在本浮层内取按钮：页面上可同时存在别的带 .confirm-btn 的浮层
+  //（布局面板的「保存当前」就是 confirm-btn primary），全文档检索会把
+  // 确认/取消接到别人身上。
+  const cancelBtn = $button('.confirm-btn.cancel', overlay);
   cancelBtn.onclick = close;
-  const confirmBtn = $button('.confirm-btn:not(.cancel)');
+  const confirmBtn = $button('.confirm-btn:not(.cancel)', overlay);
   confirmBtn.onclick = async () => {
     unbindEsc();
     overlay.remove();
