@@ -622,6 +622,7 @@ pub fn run() {
             skin_api::write_clipboard_text,
             skin_api::open_external,
             skin_api::show_notification,
+            skin_api::skin_print,
             skin_api::lock_workstation,
             skin_api::monitor_off,
             skin_api::sleep,

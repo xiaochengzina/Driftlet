@@ -155,7 +155,7 @@ The `skin.json` file itself must not exceed **1 MB** (larger files are refused a
 | `description_zh` | No | One-line description (**the legacy field name `description` is still accepted**) |
 | `description_en` | No | English description (same selection rules as `name_en`) |
 | `window` | No | Window defaults, see §2.2 |
-| `permissions` | No | Sensitive capability declarations (12 kinds: `shell` / `system` / `file_system` / `registry` / `clipboard` / `mic` / `control` / `media` / `notify` / `sys_info` / `network` / `open_link`), see §2.3 |
+| `permissions` | No | Sensitive capability declarations (13 kinds: `shell` / `system` / `file_system` / `registry` / `clipboard` / `mic` / `control` / `media` / `notify` / `print` / `sys_info` / `network` / `open_link`), see §2.3 |
 | `settings` | No | Custom settings declarations, see Chapter 4 |
 
 A skin's unique identifier (skin id) = the **`id` field** of `skin.json`:
@@ -202,6 +202,7 @@ Before a skin can call "sensitive capability" backend commands (§5.3), it must 
 | `control` | Medium risk | `skin_list_skins` / `skin_get_window_config` / `skin_set_window_config` / `skin_load` / `skin_unload` / `skin_reload` / `skin_hide` / `skin_show` (enumerate installed skins, read/modify any skin's window config, lifecycle and visibility — position, size, placement, lock, etc., other skins included) |
 | `media` | Low risk | `get_volume` / `get_media_info` / `get_audio_spectrum` (read volume, now-playing media info, and the system output spectrum) + `set_volume` / `set_mute` / `media_control` / `media_seek` (control volume and media playback/seek — one family of playback controls; reads and control share one permission) |
 | `notify` | Low risk | `show_notification` (pop a toast in the Windows notification center — visible annoyance only, no data exposure; split out of `system`) |
+| `print` | Low risk | `skin_print` (send this skin window's own document straight to a printer, no dialog; it never leaves the skin sandbox and reads no user data, but it does consume physical paper and can name a device, so the install page still lists it) |
 | `sys_info` | Low risk | `get_cpu_info` / `get_gpu_info` / `get_memory_info` / `get_disks_info` / `get_disk_space` / `get_network_info` / `get_os_info` / `get_battery_info` / `get_monitors` / `get_system_theme` / `get_processes` / `get_idle_time` / `get_foreground_window_info` (read-only system and hardware status — including activity information such as the process list, foreground window title, and input idle time) |
 | `network` | Low risk | `http_request` (arbitrary public http(s) requests — read responses beyond CORS, custom methods/headers (six-method whitelist and local/private-network blocking in §5.3); the page's restricted `fetch` channel stays ungated) |
 | `open_link` | Low risk | `open_external` for http/https targets (opens web links in the default browser — a low-risk lane split out of `system`; `mailto:` / `ms-settings:` targets still require `system` — local paths are always rejected: `open_external` accepts only the URI whitelist (http(s)/mailto/ms-settings)) |
@@ -212,7 +213,7 @@ Rules:
 
 - **Declare only the permissions you actually use**; unknown names are ignored.
 - Settings read/write commands (§5.4), skin-folder file read/write (`skin_read_file` / `skin_write_file` / `skin_list_dir` / `skin_delete_file`), and logging/broadcast need no declaration — the fs sandbox already confines every file operation to the skin's own install folder (absolute paths and `..` rejected, canonicalize containment check, symlink-escape protection, `skin.json`/`settings.json*` read-only protection, and DOS device-name rejection (`CON`/`NUL`/`COM1-9`/`LPT1-9`, with or without an extension)). The old `files` permission has been removed entirely; a leftover `"files"` declaration in an old skin is treated as an unknown name and ignored — harmless. Read-only system info commands (§5.2) fall under the low-risk `sys_info` permission and must be declared; audio and playback-state reads (`get_volume` / `get_media_info` / `get_audio_spectrum`) fall under the low-risk `media` permission (reads and control share it).
-- **Permission declarations are visible to users**: when installing/updating a skin, the install wizard lists every declared permission one by one, flagged in three risk tiers — `shell`, `system`, and `file_system` as "High risk" (red warning badge), `registry`, `clipboard`, `mic`, and `control` as "Medium risk" (yellow warning badge), and `media`, `notify`, `sys_info`, `network`, `open_link` as "Low risk" (blue badge); the removed `files` declaration is silently skipped and not shown. Declaring permissions you don't use lowers users' willingness to install.
+- **Permission declarations are visible to users**: when installing/updating a skin, the install wizard lists every declared permission one by one, flagged in three risk tiers — `shell`, `system`, and `file_system` as "High risk" (red warning badge), `registry`, `clipboard`, `mic`, and `control` as "Medium risk" (yellow warning badge), and `media`, `notify`, `print`, `sys_info`, `network`, `open_link` as "Low risk" (blue badge); the removed `files` declaration is silently skipped and not shown. Declaring permissions you don't use lowers users' willingness to install.
 - From the user's perspective: a skin declaring `shell` is equivalent to being able to run local programs — state honestly on the release page which permissions the skin uses and what for.
 
 ---
@@ -491,6 +492,7 @@ Injected by the app before the page loads; ready to use when skin scripts run. T
 | `run_command` | `shell` | Run a command (normal privileges, hidden window) |
 | `open_external` | http(s): `open_link` or `system`; others: `system` | Open an external target — URI whitelist (http(s)/mailto/ms-settings); local paths are always rejected |
 | `show_notification` | `notify` | Toast notification |
+| `skin_print` | `print` | Silent print of this skin's own document (no dialog; paper, printer and copies configurable) |
 | `lock_workstation` / `monitor_off` / `sleep` / `power_control` / `empty_recycle_bin` | `system` | Lock screen / display off / sleep / shutdown·restart·sign out / empty Recycle Bin |
 | `set_volume` / `set_mute` / `media_control` / `media_seek` | `media` | Volume / mute / media transport / media seek |
 | `read_clipboard_text` / `write_clipboard_text` | `clipboard` | Clipboard read / write |
@@ -858,6 +860,47 @@ await window.__DESK_PP__.invoke('show_notification', { title: 'Reminder', body: 
 - the first call registers a Driftlet shortcut in the Start Menu (a system requirement for non-packaged apps to send notifications) — this is normal;
 - keep the frequency low — users who get spammed will simply turn off notifications for the whole app.
 
+#### Silent Printing (Permission `print`, Low Risk)
+
+Prints the **calling skin's own window** without any dialog. What lands on paper is
+still decided by the page — `@media print` selects the printable content and `@page`
+the size, i.e. exactly the same rendering path as `window.print()`. This command only
+replaces the "open dialog, click Print" step, so a skin never needs a second layout.
+
+```js
+// 100×30 mm label stock, no margins, system default printer
+const status = await window.driftlet.invoke('skin_print', {
+  page_w_mm: 100, page_h_mm: 30, margins_mm: 0, copies: 1,
+});
+// 'succeeded' | 'printer_unavailable'
+```
+
+- Argument keys are exactly those in the table below (they are the command's contract —
+  they don't change between releases):
+
+  | argument | unit / range | default | meaning |
+  |---|---|---|---|
+  | `page_w_mm` / `page_h_mm` | mm, both must be 10–1000 | unset | paper size; missing or out of range **does not override** the size, the driver default applies |
+  | `margins_mm` | mm, 0–25.4 | `0` | same margin on all four sides |
+  | `scale` | 0.1–2.0 | `1.0` | page scale |
+  | `copies` | 1–999 | `1` | copies (one call can print many pages) |
+  | `printer` | string | empty | printer name; empty = system default. A name matching no installed printer reports `printer_unavailable` rather than quietly picking another device |
+  | `background` | boolean | `false` | whether CSS backgrounds print |
+
+- Headers and footers are always off, and backgrounds are off unless you ask: label and
+  receipt skins should **not** enable `background`. Anything that must appear on paper
+  has to be drawn with borders or SVG — elements painted through CSS backgrounds vanish
+  under the default settings.
+- There is a receipt: `succeeded` / `printer_unavailable`. An outdated runtime, a COM
+  failure, or no result within 30 seconds (offline, out of paper, hung driver) rejects
+  with a readable message. With no dialog in the way, the skin must be able to see for
+  itself whether paper actually came out.
+- Rate limited to **1 call per second per skin**; the limit only stops accidental
+  double-clicks, not multi-page jobs.
+- Needs WebView2 runtime ≥ 1.0.1518.46 (already covered by the host's Chromium 111
+  floor). On older runtimes the call rejects — fall back to `window.print()` by testing
+  `hostVersion` or simply catching the error.
+
 #### Power & Recycle Bin (Permission `system`)
 
 ```js
@@ -1075,7 +1118,7 @@ Driftlet's design premise: **a skin is third-party, network-capable local code**
 | Boundary | Description |
 |------|------|
 | Manager command isolation | Any manager command called from a skin window is rejected by the backend (§5.5); a skin cannot install/uninstall/tamper with other skins or the global config |
-| Permission declarations | Sensitive capabilities (§5.2–§5.3) must be declared in skin.json and are **shown to the user one by one at install time** (flagged in three risk tiers: `shell`/`system`/`file_system` high risk, `registry`/`clipboard`/`mic`/`control` medium risk, `media`/`notify`/`sys_info`/`network`/`open_link` low risk); undeclared means rejected |
+| Permission declarations | Sensitive capabilities (§5.2–§5.3) must be declared in skin.json and are **shown to the user one by one at install time** (flagged in three risk tiers: `shell`/`system`/`file_system` high risk, `registry`/`clipboard`/`mic`/`control` medium risk, `media`/`notify`/`print`/`sys_info`/`network`/`open_link` low risk); undeclared means rejected |
 | File sandbox | File read/write is confined to the skin's own folder (`..`, absolute paths, colon path segments, and symlink escapes rejected; 32MB/16MB read/write caps); `skin.json` and the user's `settings.json` are read-only to every skin — the sandbox itself is the boundary, so file read/write needs no permission declaration |
 | Settings isolation | `settings.json` is never served over `skin://` (including 8.3 short names, NTFS streams, and other variants); a skin's setting values are unreachable by other skins |
 | Password protection | `password`-type setting values are never injected at serve time (always empty strings in the baked `__DESK_PP__.settings`); only the owning skin window can read them via `skin_get_setting`; a manager-side save is synced into that same window (same domain, no privilege crossed) |
@@ -1094,7 +1137,7 @@ The platform can't see inside skin pages; the following are on you:
 - **Prevent XSS**: assign dynamic content (user input, task text, network responses) via `textContent`, or escape it before putting it into `innerHTML` — skin setting values and task lists are all user-editable; splicing them straight into HTML is an injection. The example skin `controls-demo` renders everything via `textContent` and demonstrates this correctly.
 - **Only load scripts and resources you trust**: skin pages have no CSP protection — one hijacked CDN script gets your full page capabilities (including the command channel of declared permissions). Bundle resources locally where possible.
 - **Minimize permissions**: declare only what you actually use — the install page shows users the declaration list; over-declaring directly hurts install willingness and user safety.
-- **Declare purposes honestly**: explain what each permission is for on the release page; `shell`, `system`, and `file_system` are flagged high risk, `registry`, `clipboard`, `mic`, and `control` medium risk, and `media`, `notify`, `sys_info`, `network`, and `open_link` low risk.
+- **Declare purposes honestly**: explain what each permission is for on the release page; `shell`, `system`, and `file_system` are flagged high risk, `registry`, `clipboard`, `mic`, and `control` medium risk, and `media`, `notify`, `print`, `sys_info`, `network`, and `open_link` low risk.
 
 ---
 

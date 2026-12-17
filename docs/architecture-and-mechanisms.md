@@ -67,7 +67,7 @@
 | `app.js` | Main entry: startup sequence, nav rail/sidebar skeleton, routing (skin library / editor / panels) |
 | `api.js` | Tauri IPC wrapper (thin invoke layer + event listen helpers) |
 | `dom.js` | Shared DOM widgets: `esc`/`escAttr` (HTML escaping), `confirmDialog` (Esc/mask close, initial focus on Cancel, danger red vs primary blue), `bindEsc`, `closeOnMaskClick`, `bindHotkeyCapture`, `dispName` |
-| `i18n.js` | UI language zh-CN/en: flat dotted-key dictionaries (398 keys per language, strictly symmetric), `t(key, params)` placeholder substitution (**no escaping** — callers `esc()` first in HTML contexts), `initI18n` reads the backend at startup, `applyLang` persists and repaints |
+| `i18n.js` | UI language zh-CN/en: flat dotted-key dictionaries (400 keys per language, strictly symmetric), `t(key, params)` placeholder substitution (**no escaping** — callers `esc()` first in HTML contexts), `initI18n` reads the backend at startup, `applyLang` persists and repaints |
 | `skin-list.js` | Skin library list (group folding, three badge states hidden/loaded/unloaded, previews, placeholder icons) |
 | `skin-editor.js` | Skin editor: "Window" tab + "Skin Settings" tab (23 control types rendered by `renderCustomSettings`/`bindCustomSettings`) + actions area; all real-time sync listeners converge here |
 | `layouts.js` | Layout-preset panel (save/apply/overwrite/rename/delete; overwrite has a confirm dialog) |
@@ -80,7 +80,7 @@
 | `toast.js` | Global singleton toast (a new one replaces the old, fades out upward — don't appendChild your own) |
 | `log.js` | Log-window page (listen before pull, seq-based incremental merge, per-skin filtering) |
 
-**i18n discipline**: all UI copy goes through the `t()` dictionaries (same keys in both languages); skin schema copy (label/description/group/options) is author-provided and bypasses this module. **Key counts must stay symmetric** (currently 398 = 398).
+**i18n discipline**: all UI copy goes through the `t()` dictionaries (same keys in both languages); skin schema copy (label/description/group/options) is author-provided and bypasses this module. **Key counts must stay symmetric** (currently 400 = 400).
 
 **Theming**: CSS variables hang on `:root` (light is the default) and `:root[data-theme="dark"]`; theme option buttons carry their own `data-theme` attribute for JS. The manager's first-frame theme is guaranteed by creation-time baking (`index.html?theme=…`), `theme-boot.js` landing it synchronously before first paint, and a matching window/WebView2 background — no light flash on dark-theme reopen (details in critical-mechanisms).
 
@@ -131,7 +131,7 @@
 
 **skin.json schema** (strongly typed in `skin/types.rs`; the full reference is the skin development guide §2/§4):
 
-- Top level: `id` (kebab-case; required for packaged distribution; folder-drop installs fall back to a slugified folder name), `name_zh`/`name_en`, `version`, `author`, `description_zh/en`, `entry` (default index.html; rejects `../\\/:`; an http(s) URL = a web skin), `permissions` (12 kinds, §8), `min_host_version` (install-time warning, never blocks), `refresh_seconds` (web skins only, ≤24 h).
+- Top level: `id` (kebab-case; required for packaged distribution; folder-drop installs fall back to a slugified folder name), `name_zh`/`name_en`, `version`, `author`, `description_zh/en`, `entry` (default index.html; rejects `../\\/:`; an http(s) URL = a web skin), `permissions` (13 kinds, §8), `min_host_version` (install-time warning, never blocks), `refresh_seconds` (web skins only, ≤24 h).
 - `window` defaults: width/height (300/200, clamped 1..10000), transparent (true), always_on_top/on_desktop (false/true), resizable, zoom (1.0∈[0.5,2.0]), opacity (1.0∈[0.1,1.0]), edge_snap/snap_gap (a skin may declare factory snapping; ≤200 px normalized).
 - `settings[]`: 23 control types (boolean/number/stepper/text/longtext/time/date/palette/select/multiselect/radio/weekdays/font/slider/timerange/tasklist/todolist/datetime/password/datetasklist/file/directory/gpu_adapter) + group + description. **A new control type must be synced to four places**: `types.rs` (SkinSettingKind), the loader validation, `skin-editor.js` render/bind, and skin-schema (shared by pack-skin and the host; plus docs and controls-demo).
 - **Symmetric copy-field naming + legacy-key aliases (do not regress)**: `name_zh/name_en`, `label_zh/label_en`, `group_zh/group_en` come in pairs; legacy unsuffixed keys (name/label/group/description) remain accepted via serde aliases. Display fallback = UI language first, the other language when missing (no bilingual switch — removed).
@@ -263,9 +263,9 @@ Skin windows appear/leave with a fade (in: 180 ms / out: 150 ms, both ease-out) 
 - Ungated — only start_skin_drag / start_skin_resize (they act only on the caller's own window; not even an identity check is needed);
 - web skins are blocked from commands wholesale by tauri's remote-origin guard.
 
-### 8.2 The permission model (12 kinds; the three tiers are display-only)
+### 8.2 The permission model (13 kinds; the three tiers are display-only)
 
-High risk (red): `shell` / `system` / `file_system`; medium (yellow): `registry` / `clipboard` / `mic` / `control`; low (blue): `media` / `notify` / `sys_info` / `network` / `open_link`. **Backend enforcement stays a binary declared-or-not check** — the tiers are just wizard/editor display grading. The install wizard lists declarations one by one with tier flags. **Unknown names are ignored** (a legacy `"files"` declaration is harmless; the name `files` must never be resurrected — old skins declaring it would silently gain the new semantics; arbitrary-path access got the fresh name `file_system` for exactly that reason; `media_info` likewise merged into `media`).
+High risk (red): `shell` / `system` / `file_system`; medium (yellow): `registry` / `clipboard` / `mic` / `control`; low (blue): `media` / `notify` / `print` / `sys_info` / `network` / `open_link`. **Backend enforcement stays a binary declared-or-not check** — the tiers are just wizard/editor display grading. The install wizard lists declarations one by one with tier flags. **Unknown names are ignored** (a legacy `"files"` declaration is harmless; the name `files` must never be resurrected — old skins declaring it would silently gain the new semantics; arbitrary-path access got the fresh name `file_system` for exactly that reason; `media_info` likewise merged into `media`).
 
 ### 8.3 Command-family tour (the external contract is the skin development guide §5)
 

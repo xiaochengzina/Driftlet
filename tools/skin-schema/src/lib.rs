@@ -53,9 +53,9 @@ pub struct SkinManifest {
     pub entry: String,
     #[serde(default)]
     pub window: WindowDefaults,
-    /// 敏感能力声明（12 种："registry" / "shell" / "system" / "clipboard" /
-    /// "mic" / "file_system" / "control" / "media" / "notify" / "sys_info" /
-    /// "network" / "open_link"，对应 skin_api 的 PERM_* 常量）。皮肤调用对应的
+    /// 敏感能力声明（13 种："registry" / "shell" / "system" / "clipboard" /
+    /// "mic" / "file_system" / "control" / "media" / "notify" / "print" /
+    /// "sys_info" / "network" / "open_link"，对应 skin_api 的 PERM_* 常量）。皮肤调用对应的
     /// 后端命令前必须在此声明，否则后端拒绝并返回 PermissionDenied。
     /// 未知名一律忽略；皮肤自身目录内的文件读写（沙箱隔离）与自己 schema 的
     /// 设置读写等免权限基线不需要声明。

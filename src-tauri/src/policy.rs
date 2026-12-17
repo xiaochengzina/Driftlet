@@ -72,7 +72,7 @@ impl Gate {
 
 use crate::skin_api::{
     PERM_CLIPBOARD, PERM_CONTROL, PERM_FILE_SYSTEM, PERM_MEDIA, PERM_MIC, PERM_NETWORK,
-    PERM_NOTIFY, PERM_OPEN_LINK, PERM_REGISTRY, PERM_SHELL, PERM_SYS_INFO, PERM_SYSTEM,
+    PERM_NOTIFY, PERM_OPEN_LINK, PERM_PRINT, PERM_REGISTRY, PERM_SHELL, PERM_SYS_INFO, PERM_SYSTEM,
 };
 
 /// 权限常量名 → 权限值。表行 `Gate::Perm` 存的是常量名（与源码文本一致），
@@ -86,6 +86,7 @@ fn perm_const_value(name: &str) -> &'static str {
         "PERM_SYSTEM" => PERM_SYSTEM,
         "PERM_MEDIA" => PERM_MEDIA,
         "PERM_NOTIFY" => PERM_NOTIFY,
+        "PERM_PRINT" => PERM_PRINT,
         "PERM_SYS_INFO" => PERM_SYS_INFO,
         "PERM_NETWORK" => PERM_NETWORK,
         "PERM_OPEN_LINK" => PERM_OPEN_LINK,
@@ -219,6 +220,7 @@ pub const COMMAND_POLICIES: &[(&str, Gate)] = &[
     ("write_clipboard_text", Gate::Perm("PERM_CLIPBOARD")),
     ("open_external", Gate::AnyPerm),
     ("show_notification", Gate::Perm("PERM_NOTIFY")),
+    ("skin_print", Gate::Perm("PERM_PRINT")),
     ("lock_workstation", Gate::Perm("PERM_SYSTEM")),
     ("monitor_off", Gate::Perm("PERM_SYSTEM")),
     ("sleep", Gate::Perm("PERM_SYSTEM")),
@@ -393,7 +395,7 @@ mod tests {
         assert_eq!(count(|g| matches!(g, Gate::CallerSkin)), 8);
         assert_eq!(count(|g| matches!(g, Gate::ControlTarget)), 7);
         assert_eq!(count(|g| matches!(g, Gate::AnyPerm)), 1);
-        assert_eq!(count(|g| matches!(g, Gate::Perm(_))), 38);
-        assert_eq!(COMMAND_POLICIES.len(), 134);
+        assert_eq!(count(|g| matches!(g, Gate::Perm(_))), 39);
+        assert_eq!(COMMAND_POLICIES.len(), 135);
     }
 }

@@ -20,6 +20,7 @@
 //!                   get_audio_spectrum 环回）+ 控制（set_volume / set_mute /
 //!                   media_control / media_seek）同一族播控面同权
 //!   * `notify`（低危） — show_notification（从 system 拆出单列）
+//!   * `print`（低危） — skin_print（静默打印本皮肤窗口文档，无对话框）
 //!   * `sys_info`（低危） — 只读系统信息 13 条：get_cpu_info / get_gpu_info /
 //!                   get_memory_info / get_disks_info / get_disk_space /
 //!                   get_network_info / get_os_info / get_battery_info /
@@ -219,6 +220,11 @@ pub const PERM_MEDIA: &str = "media";
 /// Toast notifications (show_notification)——从 system 拆出单列：可见打扰、
 /// 无数据面，低危
 pub const PERM_NOTIFY: &str = "notify";
+/// Silent printing (skin_print)——把皮肤自己窗口的文档直接送打印机，绕过用户
+/// 的打印确认。单列低危：不越皮肤目录沙箱、不读用户数据，但会消耗实体纸张
+/// 且可指名打印机（`printer` 缺省 = 系统默认），所以仍须在安装页可见——
+/// 「这皮肤会自己出纸」是用户该知道的事。
+pub const PERM_PRINT: &str = "print";
 /// Read-only system & hardware info (13 probes: cpu / gpu / memory / disks /
 /// disk_space / network / os / battery / monitors / system_theme /
 /// processes / idle_time / foreground_window)——只读但含活动监视面（前台
@@ -1510,6 +1516,228 @@ pub async fn show_notification(
     .await
     .map_err(|e| trf(&outer_lang, Key::TaskFailed, &[&e.to_string()]))?
     .map_err(|e| trf(&outer_lang, Key::NotificationFailed, &[&e]))
+}
+
+// ─── 静默打印（permission: print，低危）───
+
+/// 一次打印的排版入参，**已换算成 COM 侧的英寸口径**。纸张只在宽高都落在
+/// 10–1000mm 时才成对生效（标签/票据的纸型是配对量，单边覆盖没意义），
+/// 否则置 0 表示「不覆盖、走驱动默认」。
+struct PrintSpec {
+    page_w_in: f64,
+    page_h_in: f64,
+    margin_in: f64,
+    scale: f64,
+    copies: i32,
+    printer: String,
+    backgrounds: bool,
+}
+
+impl PrintSpec {
+    /// 从命令入参归一化：夹取范围与缺省值都收在这里，皮肤传什么越界值都
+    /// 不会把负数/零份数带进 COM。
+    fn from_args(
+        page_w_mm: Option<f64>,
+        page_h_mm: Option<f64>,
+        margins_mm: Option<f64>,
+        scale: Option<f64>,
+        copies: Option<i32>,
+        printer: Option<String>,
+        background: Option<bool>,
+    ) -> Self {
+        const MM_PER_INCH: f64 = 25.4;
+        let (page_w_in, page_h_in) = match (page_w_mm, page_h_mm) {
+            (Some(w), Some(h)) if (10.0..=1000.0).contains(&w) && (10.0..=1000.0).contains(&h) => {
+                (w / MM_PER_INCH, h / MM_PER_INCH)
+            }
+            _ => (0.0, 0.0),
+        };
+        Self {
+            page_w_in,
+            page_h_in,
+            margin_in: margins_mm.unwrap_or(0.0).clamp(0.0, MM_PER_INCH),
+            scale: scale.unwrap_or(1.0).clamp(0.1, 2.0),
+            copies: copies.unwrap_or(1).clamp(1, 999),
+            printer: printer.unwrap_or_default(),
+            backgrounds: background.unwrap_or(false),
+        }
+    }
+}
+
+/// 把入参写进 `PrintSettings2`：纸型（仅有效时覆盖）、四边等距边距、缩放、
+/// 份数、背景，以及指名的打印机。页眉页脚**恒关**——对话框时代那两项靠用户
+/// 手设，静默链路里没人可设，写死才是可预期的行为。
+///
+/// 绑定层把 COM 的 `put_` 前缀写成 `Set`（同 `SetScaleFactor`）；纸面尺寸与
+/// 边距在基接口 `PrintSettings` 上，经 Deref 直接可用。
+unsafe fn apply_print_settings(
+    s2: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2PrintSettings2,
+    spec: &PrintSpec,
+) -> Result<(), String> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PRINT_MEDIA_SIZE_CUSTOM;
+    use windows::core::PCWSTR;
+
+    // PCWSTR 只借指针不拷贝，缓冲区必须活到调用返回——wide 在本作用域内。
+    let printer_wide: Vec<u16> = spec
+        .printer
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    if spec.page_w_in > 0.0 && spec.page_h_in > 0.0 {
+        s2.SetMediaSize(COREWEBVIEW2_PRINT_MEDIA_SIZE_CUSTOM)
+            .and_then(|_| s2.SetPageWidth(spec.page_w_in))
+            .and_then(|_| s2.SetPageHeight(spec.page_h_in))
+            .map_err(|e| format!("media size: {e:?}"))?;
+    }
+    s2.SetMarginTop(spec.margin_in)
+        .and_then(|_| s2.SetMarginBottom(spec.margin_in))
+        .and_then(|_| s2.SetMarginLeft(spec.margin_in))
+        .and_then(|_| s2.SetMarginRight(spec.margin_in))
+        .and_then(|_| s2.SetScaleFactor(spec.scale))
+        .and_then(|_| s2.SetCopies(spec.copies))
+        .and_then(|_| s2.SetShouldPrintHeaderAndFooter(false))
+        .and_then(|_| s2.SetShouldPrintBackgrounds(spec.backgrounds))
+        .map_err(|e| format!("page setup: {e:?}"))?;
+    if !spec.printer.is_empty() {
+        s2.SetPrinterName(PCWSTR(printer_wide.as_ptr()))
+            .map_err(|e| format!("printer name: {e:?}"))?;
+    }
+    Ok(())
+}
+
+/// 把**调用皮肤自己窗口**的当前文档直接送打印机，不弹任何对话框
+/// （`ICoreWebView2_16::Print`）。印什么仍由页面决定：`@media print` 收版面、
+/// `@page` 定尺寸，与 `window.print()` 同一条渲染路径——本命令只替代「弹框 +
+/// 人点确认」那一段，皮肤不必为静默打印维护第二套版式。
+///
+/// 纸张用 mm 入参（标签/票据类皮肤的核心量），内部换算英寸；缺省或落在
+/// 10–1000mm 之外即**不覆盖纸型**，走驱动默认。回执是
+/// `Ok("succeeded")` / `Ok("printer_unavailable")`；运行时过旧、COM 失败、或
+/// 30 秒内没有回执（离线 / 缺纸 / 驱动挂死）走 Err——静默路径没有对话框挡手，
+/// 皮肤必须自己看得见纸到底出没出。每皮肤限流 1/s（一次调用即可打多页，
+/// 限流只挡误点连发：连发的代价是一叠重打的标签纸）。
+///
+/// 需要 WebView2 运行时 ≥ 1.0.1518.46（宿主 Chromium 111 地板已覆盖）；更旧的
+/// 运行时报 `PrintUnsupported`，皮肤侧按 `hostVersion` 或直接 catch 回退
+/// `window.print()`。
+// 签名即皮肤 API 契约（入参 = 指南文档化的 invoke 参数表），不能收拢进 struct——
+// 收拢 = 破坏性变更，故允许超参（同 http_request 的处置）
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn skin_print(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    page_w_mm: Option<f64>,
+    page_h_mm: Option<f64>,
+    margins_mm: Option<f64>,
+    scale: Option<f64>,
+    copies: Option<i32>,
+    printer: Option<String>,
+    background: Option<bool>,
+) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let lang = state.lang();
+    let (skin_id, _) = require_perm(&state, &window, PERM_PRINT)?;
+    // 令牌桶（同 notify 口径，形态依据见 skin_rate_ok 头注）：1/s
+    if !skin_rate_ok("print", &skin_id, 1) {
+        return Err("print rate limit exceeded (1 per second per skin)".into());
+    }
+    let spec = PrintSpec::from_args(
+        page_w_mm, page_h_mm, margins_mm, scale, copies, printer, background,
+    );
+
+    // COM 回调只能在 webview 所在线程发起，回执经 channel 交回本 async worker
+    // （与 capture.rs 同一形状）。
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE, COREWEBVIEW2_PRINT_STATUS_SUCCEEDED,
+            ICoreWebView2_2, ICoreWebView2_16, ICoreWebView2Environment6,
+            ICoreWebView2PrintSettings2,
+        },
+        PrintCompletedHandler,
+    };
+    // .cast() 来自 windows::core::Interface（同 window/factory.rs 的用法）
+    use windows::core::Interface;
+
+    let (tx, rx) = mpsc::channel::<Result<String, String>>();
+    let outer_lang = lang.clone();
+    window
+        .with_webview(move |webview| unsafe {
+            let fail = {
+                let tx = tx.clone();
+                let lang = outer_lang.clone();
+                move |key: Key, arg: &str| {
+                    let _ = tx.send(Err(trf(&lang, key, &[arg])));
+                }
+            };
+
+            let core = match webview.controller().CoreWebView2() {
+                Ok(c) => c,
+                Err(e) => return fail(Key::WebViewNotReady, &format!("{e:?}")),
+            };
+            // Print 挂在 ICoreWebView2_16：取不到就是运行时过旧
+            let wv16: ICoreWebView2_16 = match core.cast() {
+                Ok(v) => v,
+                Err(_) => return fail(Key::PrintUnsupported, "ICoreWebView2_16"),
+            };
+            // CreatePrintSettings 在 Environment6 上，而 Environment() 要先从
+            // ICoreWebView2_2 取
+            let env6: ICoreWebView2Environment6 = match core
+                .cast::<ICoreWebView2_2>()
+                .and_then(|c2| c2.Environment())
+                .and_then(|e| e.cast())
+            {
+                Ok(v) => v,
+                Err(e) => return fail(Key::PrintUnsupported, &format!("{e:?}")),
+            };
+            let settings = match env6.CreatePrintSettings() {
+                Ok(s) => s,
+                Err(e) => return fail(Key::PrintFailed, &format!("{e:?}")),
+            };
+            // PrinterName / MediaSize 在 PrintSettings2 上
+            let s2: ICoreWebView2PrintSettings2 = match settings.cast() {
+                Ok(v) => v,
+                Err(e) => return fail(Key::PrintUnsupported, &format!("{e:?}")),
+            };
+            if let Err(e) = apply_print_settings(&s2, &spec) {
+                return fail(Key::PrintFailed, &e);
+            }
+
+            let done_tx = tx.clone();
+            let done_lang = outer_lang.clone();
+            // 闭包签名：<HRESULT 已折成 Result<()>, 纸型结果>
+            let handler = PrintCompletedHandler::create(Box::new(move |err, status| {
+                let out = match err {
+                    Ok(()) if status == COREWEBVIEW2_PRINT_STATUS_SUCCEEDED => {
+                        Ok("succeeded".to_string())
+                    }
+                    Ok(()) if status == COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE => {
+                        Ok("printer_unavailable".to_string())
+                    }
+                    Ok(()) => Err(trf(
+                        &done_lang,
+                        Key::PrintFailed,
+                        &[&format!("status {status:?}")],
+                    )),
+                    Err(e) => Err(trf(&done_lang, Key::PrintFailed, &[&format!("{e:?}")])),
+                };
+                let _ = done_tx.send(out);
+                Ok(())
+            }));
+
+            if let Err(e) = wv16.Print(&settings, &handler) {
+                fail(Key::PrintFailed, &format!("{e:?}"));
+            }
+        })
+        .map_err(|e| trf(&lang, Key::AccessWebViewFailed, &[&e.to_string()]))?;
+
+    // with_webview 只负责把闭包投到事件循环，Print 自身异步；30 秒兜底打印机
+    // 离线 / 驱动挂死——比 capture 的 10 秒宽，出纸远慢于截图。
+    rx.recv_timeout(Duration::from_secs(30))
+        .map_err(|_| tr(&lang, Key::PrintTimeout).to_string())?
 }
 
 // ─── 电源与回收站（permission: system，Windows）───

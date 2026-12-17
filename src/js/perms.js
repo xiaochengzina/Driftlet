@@ -7,7 +7,7 @@
  *
  * 已知权限给名称 + 一句说明，并按风险三档分级：shell / system /
  * file_system 高危（红），registry / clipboard / mic / control 中危（黄），
- * media / notify / sys_info / network / open_link 低危（蓝），均用警告
+ * media / notify / print / sys_info / network / open_link 低危（蓝），均用警告
  * 图标与分级徽标标出；未知权限原样显示 id（后端会忽略未知名，但展示
  * 出来让用户知情）；旧版皮肤可能仍声明 "files"——皮肤目录内文件读写
  * 已免声明，静默略过。
@@ -27,6 +27,7 @@ const KNOWN = {
   control: { labelKey: 'wizard.permControl', descKey: 'wizard.permControlDesc', risk: 'medium' },
   media: { labelKey: 'wizard.permMedia', descKey: 'wizard.permMediaDesc', risk: 'low' },
   notify: { labelKey: 'wizard.permNotify', descKey: 'wizard.permNotifyDesc', risk: 'low' },
+  print: { labelKey: 'wizard.permPrint', descKey: 'wizard.permPrintDesc', risk: 'low' },
   sys_info: { labelKey: 'wizard.permSysInfo', descKey: 'wizard.permSysInfoDesc', risk: 'low' },
   network: { labelKey: 'wizard.permNetwork', descKey: 'wizard.permNetworkDesc', risk: 'low' },
   open_link: { labelKey: 'wizard.permOpenLink', descKey: 'wizard.permOpenLinkDesc', risk: 'low' },
