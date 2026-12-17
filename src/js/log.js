@@ -1,3 +1,5 @@
+// @ts-check
+import { $$ } from './dom.js';
 /**
  * log.js — 日志窗口（label "log"，由设置页「高级」页签 open_log_window 创建；
  * 打开成功后设置页自动关闭）
@@ -70,7 +72,7 @@ function collectSkinSources() {
 /** 按当前条目重建来源过滤选项；filters.source 选中的皮肤无条目时选项保留
  * （清空日志不改变过滤选择，与级别开关的既有行为一致） */
 function rebuildSourceOptions() {
-  const select = document.getElementById('log-source');
+  const select = /** @type {HTMLSelectElement | null} */ (document.getElementById('log-source'));
   if (!select) return;
   const skins = collectSkinSources();
   if (filters.source.startsWith('skin:') && !skins.includes(filters.source)) {
@@ -99,7 +101,11 @@ function makeEntryNode(entry) {
 
   const level = document.createElement('span');
   level.className = 'log-level';
-  level.textContent = t(`log.level${entry.level.charAt(0).toUpperCase()}${entry.level.slice(1)}`);
+  // 级别文案键走静态映射（而不是拼 `log.level${Level}`）：t() 的键是词典键联合，
+  // 拼串会绕过编译期校验，新增级别时漏配键也会静默把键名印到界面上
+  /** @type {Record<string, "log.levelInfo" | "log.levelWarn" | "log.levelError">} */
+  const LEVEL_KEYS = { info: 'log.levelInfo', warn: 'log.levelWarn', error: 'log.levelError' };
+  level.textContent = t(LEVEL_KEYS[entry.level] ?? 'log.levelInfo');
 
   const source = document.createElement('span');
   source.className = 'log-source';
@@ -185,10 +191,10 @@ function renderShell() {
   emptyEl = document.getElementById('log-empty');
 
   const win = getCurrentWindow();
-  document.getElementById('btn-minimize').onclick = (e) => { e.currentTarget.blur(); win.minimize(); };
-  document.getElementById('btn-close').onclick = (e) => { e.currentTarget.blur(); win.close(); };
+  document.getElementById('btn-minimize').onclick = (e) => { /** @type {HTMLElement} */ (e.currentTarget).blur(); win.minimize(); };
+  document.getElementById('btn-close').onclick = (e) => { /** @type {HTMLElement} */ (e.currentTarget).blur(); win.close(); };
 
-  document.querySelectorAll('.log-chip').forEach((chip) => {
+  $$('.log-chip').forEach((chip) => {
     chip.onclick = () => {
       const level = chip.dataset.level;
       filters[level] = !filters[level];
@@ -196,8 +202,9 @@ function renderShell() {
       renderAll();
     };
   });
-  document.getElementById('log-source').onchange = (e) => {
-    filters.source = e.target.value;
+  const sourceSel = /** @type {HTMLSelectElement | null} */ (document.getElementById('log-source'));
+  sourceSel.onchange = (e) => {
+    filters.source = /** @type {HTMLSelectElement} */ (e.target).value;
     renderAll();
   };
   document.getElementById('log-clear').onclick = async () => {

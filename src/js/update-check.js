@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * update-check.js — 启动更新检测与更新弹窗
  *
@@ -18,7 +19,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import API from './api.js';
 import { t } from './i18n.js';
-import { esc, bindEsc, closeOnMaskClick } from './dom.js';
+import { esc, bindEsc, closeOnMaskClick, $, $button, $input } from './dom.js';
 
 export async function initUpdateCheck() {
   try {
@@ -82,14 +83,14 @@ function showUpdateDialog(result) {
     </div>`;
   document.body.appendChild(overlay);
 
-  const bodyEl = overlay.querySelector('.update-body');
-  const wrap = overlay.querySelector('.update-progress-wrap');
-  const bar = overlay.querySelector('.update-progress');
-  const fill = overlay.querySelector('.update-progress-fill');
-  const progressText = overlay.querySelector('.update-progress-text');
-  const cancelBtn = overlay.querySelector('.confirm-btn.cancel');
-  const goBtn = overlay.querySelector('.confirm-btn.primary');
-  const dontRemind = overlay.querySelector('#update-dont-remind');
+  const bodyEl = $('.update-body', overlay);
+  const wrap = $('.update-progress-wrap', overlay);
+  const bar = $('.update-progress', overlay);
+  const fill = $('.update-progress-fill', overlay);
+  const progressText = $('.update-progress-text', overlay);
+  const cancelBtn = $('.confirm-btn.cancel', overlay);
+  const goBtn = $button('.confirm-btn.primary', overlay);
+  const dontRemind = $input('#update-dont-remind', overlay);
 
   function render() {
     const m = mode.current;
@@ -228,7 +229,7 @@ function showDisabledNotice() {
     </div>`;
   document.body.appendChild(overlay);
 
-  const okBtn = overlay.querySelector('.confirm-btn.primary');
+  const okBtn = $('.confirm-btn.primary', overlay);
   function close() {
     unbindEsc();
     overlay.remove();

@@ -1,3 +1,5 @@
+// @ts-check
+import { $ } from './dom.js';
 /**
  * app.js — 主入口
  */
@@ -133,7 +135,7 @@ class App {
   /** 按当前生效主题填充主题切换钮的图标与标题（亮显月亮→深、暗显太阳→浅）。
       只换 .nav-ico 内的图标——按钮上还有静态文字标签，不能动 innerHTML */
   updateThemeToggleIcon() {
-    const ico = document.querySelector('#btn-theme-toggle .nav-ico');
+    const ico = $('#btn-theme-toggle .nav-ico');
     if (!ico) return;
     const dark = document.documentElement.dataset.theme === 'dark';
     // 官方 Feather moon / sun（全量官方化后的图标纪律）
@@ -350,7 +352,7 @@ class App {
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       // 任意弹层开着都不聚焦幕后（此前只查设置页，确认框/安装向导漏）
-      if (document.querySelector('#settings-overlay, .confirm-overlay, .wizard-overlay')) return;
+      if ($('#settings-overlay, .confirm-overlay, .wizard-overlay')) return;
       const box = document.getElementById('skin-search');
       if (!box) return;
       e.preventDefault();
@@ -486,7 +488,7 @@ class App {
     // 亮暗主题快速切换：按当前生效主题（data-theme 实态——auto 模式下
     // 就是系统解析结果）切到反方显式模式；图标与标题随属性自动同步
     //（MutationObserver 盯 data-theme，设置页改动/系统自动切换同样命中）
-    const themeBtn = document.getElementById('btn-theme-toggle');
+    const themeBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('btn-theme-toggle'));
     if (themeBtn) {
       themeBtn.onclick = async () => {
         const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -556,10 +558,10 @@ class App {
   // 无查询时——有词过滤中行必须可见；不做 blur 自动收起（blur 时列表
   // 还在原位，收起导致行高变化会让 click 落到错误卡片上）
   bindSearch() {
-    const input = document.getElementById('skin-search');
+    const input = /** @type {HTMLInputElement | null} */ (document.getElementById('skin-search'));
     const clearBtn = document.getElementById('skin-search-clear');
     const toggle = document.getElementById('skin-search-toggle');
-    const row = document.querySelector('.sidebar-search');
+    const row = $('.sidebar-search');
     if (!input || !clearBtn || !toggle || !row || !this.skinList) return;
 
     const hasQuery = () => input.value.length > 0;

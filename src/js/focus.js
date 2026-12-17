@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * focus.js — 专注模式面板（功能面板模板实例；模式语义定案见 focus.rs）
  *
@@ -9,7 +10,7 @@
 import API from './api.js';
 import showToast from './toast.js';
 import { t } from './i18n.js';
-import { esc, escAttr, dispName, skinStatus, bindEsc, closeOnMaskClick, bindHotkeyCapture } from './dom.js';
+import { esc, escAttr, dispName, skinStatus, bindEsc, closeOnMaskClick, bindHotkeyCapture, $, $$, $button, $input } from './dom.js';
 
 export default class FocusPanel {
   constructor() {
@@ -146,10 +147,10 @@ export default class FocusPanel {
     this.overlay = overlay;
     this._unbindEsc = bindEsc(() => this.close());
     closeOnMaskClick(overlay, () => this.close());
-    overlay.querySelector('.panel-close').onclick = () => this.close();
+    $('.panel-close', overlay).onclick = () => this.close();
 
     // 进入/退出主按钮（忙态防连点；toast 走 app.js 的事件监听单通道）
-    const toggleBtn = overlay.querySelector('#focus-toggle');
+    const toggleBtn = $button('#focus-toggle', overlay);
     toggleBtn.onclick = async () => {
       toggleBtn.disabled = true;
       toggleBtn.textContent = t('focus.working');
@@ -167,7 +168,7 @@ export default class FocusPanel {
     };
 
     // 动作选择器（segmented 同族；模式激活期间改档不影响本次还原口径）
-    overlay.querySelectorAll('.theme-btn[data-action]').forEach(btn => {
+    $$('.theme-btn[data-action]', overlay).forEach(btn => {
       btn.onclick = async () => {
         const prev = this.state.action;
         const next = btn.dataset.action;
@@ -175,7 +176,7 @@ export default class FocusPanel {
         try {
           await API.setFocusModeAction(next);
           this.state.action = next;
-          overlay.querySelectorAll('.theme-btn[data-action]').forEach(b =>
+          $$('.theme-btn[data-action]', overlay).forEach(b =>
             b.classList.toggle('active', b === btn));
         } catch (err) {
           showToast(t('common.setFailed') + String(err), 'error');
@@ -184,21 +185,23 @@ export default class FocusPanel {
     });
 
     // 全屏自动进入开关（失败回滚勾选态，与设置页开关同语义）
-    const autoBox = overlay.querySelector('#focus-auto');
+    const autoBox = $input('#focus-auto', overlay);
     autoBox.onchange = async (e) => {
-      const on = e.target.checked;
+      // e.target 的类型是 EventTarget|null，checked 只在 HTMLInputElement 上
+      const box = /** @type {HTMLInputElement} */ (e.target);
+      const on = box.checked;
       try {
         await API.setFocusModeAutoFullscreen(on);
         this.state.auto_fullscreen = on;
       } catch (err) {
-        e.target.checked = !on;
+        box.checked = !on;
         showToast(t('common.setFailed') + String(err), 'error');
       }
     };
 
     // 全局快捷键录制（dom.js 共享件；专注模式开关的快捷键——设置页原席位
     // 已迁此。录制期间按下当前热键仍会真实触发一次模式切换，已知小怪癖）
-    const hotkeyBtn = overlay.querySelector('#focus-hotkey');
+    const hotkeyBtn = $('#focus-hotkey', overlay);
     const saveHotkey = async (combo) => {
       try {
         await API.setHotkey(combo);
@@ -215,7 +218,7 @@ export default class FocusPanel {
     });
 
     // 白名单勾选（失败回滚）
-    overlay.querySelector('.focus-whitelist').addEventListener('change', async (e) => {
+    $('.focus-whitelist', overlay).addEventListener('change', async (e) => {
       const cb = e.target;
       if (!(cb instanceof HTMLInputElement) || cb.type !== 'checkbox') return;
       const skinId = cb.dataset.skinId;

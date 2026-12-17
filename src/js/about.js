@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * about.js — 关于面板（功能面板模板实例：panel-head/副题 + panel-body；
  *            导航栏功能预留位的第二个落地功能，布局方案同款落位）
@@ -11,7 +12,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import API from './api.js';
 import showToast from './toast.js';
 import { t } from './i18n.js';
-import { esc, bindEsc, closeOnMaskClick } from './dom.js';
+import { esc, bindEsc, closeOnMaskClick, $, $button } from './dom.js';
 import { checkUpdatesManual } from './update-check.js';
 
 export default class AboutPanel {
@@ -67,17 +68,17 @@ export default class AboutPanel {
     };
     const unbindEsc = bindEsc(close);
     closeOnMaskClick(overlay, close);
-    overlay.querySelector('.panel-close').onclick = close;
+    $('.panel-close', overlay).onclick = close;
 
     try {
       const text = await API.getUserAgreement();
       // 拉取期间用户可能已关掉面板——面板不在则直接丢弃结果
       if (overlay.isConnected) {
-        overlay.querySelector('.about-agreement-text').textContent = text;
+        $('.about-agreement-text', overlay).textContent = text;
       }
     } catch (err) {
       if (overlay.isConnected) {
-        overlay.querySelector('.about-agreement-text').textContent = t('about.agreementFail') + String(err);
+        $('.about-agreement-text', overlay).textContent = t('about.agreementFail') + String(err);
       }
     }
   }
@@ -136,10 +137,10 @@ export default class AboutPanel {
     this.overlay = overlay;
     this._unbindEsc = bindEsc(() => this.close());
     closeOnMaskClick(overlay, () => this.close());
-    overlay.querySelector('.panel-close').onclick = () => this.close();
+    $('.panel-close', overlay).onclick = () => this.close();
 
     // 打开公开仓库（系统浏览器；失败仅 toast，不关面板）
-    overlay.querySelector('#about-open-repo').onclick = async () => {
+    $('#about-open-repo', overlay).onclick = async () => {
       try {
         await API.openRepoPage();
       } catch (err) {
@@ -148,10 +149,10 @@ export default class AboutPanel {
     };
 
     // 查看用户协议（叠放全文面板）
-    overlay.querySelector('#about-agreement').onclick = () => this.showAgreement();
+    $('#about-agreement', overlay).onclick = () => this.showAgreement();
 
     // 手动检查更新：有更新弹同款对话框并关闭本面板；无更新/失败 toast
-    const checkBtn = overlay.querySelector('#about-check');
+    const checkBtn = $button('#about-check', overlay);
     checkBtn.onclick = async () => {
       checkBtn.disabled = true;
       checkBtn.textContent = t('about.checking');
