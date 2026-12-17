@@ -3,7 +3,8 @@ name: CI
 on:
   push:
     branches: [main]  # 单仓库：开发、发布都在这条线上
-  pull_request:
+  # 曾另有 pull_request 触发；本仓库无分支协作、0 个 merge 提交（全直推 main），
+  # 该触发面从不生效，已删。将来接受外部 PR 时把它加回来即可。
 
 # 同一分支上连推多笔时只保留最后一笔：旧的在飞作业自动取消。
 # 注意动机不是省配额——本仓库是 public，GitHub 对公开仓库的 runner 分钟数不限量；
