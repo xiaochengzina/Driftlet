@@ -548,7 +548,7 @@ LicenseLangString driftletLicenseData ${LANG_ENGLISH} "../../../../windows/insta
 
 ; Driftlet customization: finish-page autostart checkbox label (used by
 ; FinishPageShow above). Worded exactly like the settings-panel toggle
-; (i18n.js settings.autostart) so the two never drift apart.
+; (i18n.ts settings.autostart) so the two never drift apart.
 LangString autostart ${LANG_ENGLISH} "Launch at login"
 LangString autostart ${LANG_SIMPCHINESE} "开机自启动"
 

@@ -42,7 +42,7 @@ const MESSAGES = {
     'common.setFailed': '设置失败：',
     'common.deleteSkin': '删除皮肤',
 
-    // ── 主窗口外壳（app.js） ──
+    // ── 主窗口外壳（app.ts） ──
     'app.subtitle': '桌面皮肤管理器',
     // 标题栏警告徽标（红 = 提权运行在前，黄 = 运行时过旧在后；短标签 + 悬停详情）
     'app.warnElevated': '管理员',
@@ -76,7 +76,7 @@ const MESSAGES = {
     'app.hotkeyFailed': '全局快捷键「{hotkey}」注册失败，可能被其他程序占用——请到设置中更换',
     'app.rendererFallback': '实验开关「共享皮肤渲染进程」因渲染进程频繁崩溃已自动关闭——完全重启后恢复每皮肤独立渲染；如需继续实验可在设置页重新开启',
 
-    // ── 关于面板（about.js） ──
+    // ── 关于面板（about.ts） ──
     'about.title': '关于',
     'about.repo': '仓库地址',
     'about.open': '打开',
@@ -90,7 +90,7 @@ const MESSAGES = {
     'about.upToDate': '已是最新版本',
     'about.checkFailed': '检查更新失败：',
 
-    // ── 专注模式（focus.js） ──
+    // ── 专注模式（focus.ts） ──
     'focus.title': '专注模式',
     // 导航栏按钮文字：英文下「Focus Mode」超宽截断，导航标签单独用短词，
     // 悬停提示（title 属性）仍用 focus.title 全名
@@ -124,7 +124,7 @@ const MESSAGES = {
     'focus.cardUnloaded': '已卸载 {count} 张皮肤',
     'focus.cardFrozen': '已冻结 {count} 张皮肤',
 
-    // ── 布局方案（layouts.js） ──
+    // ── 布局方案（layouts.ts） ──
     'layout.title': '布局方案',
     'layout.subtitle': '保存桌面布置，一键恢复',
     'layout.saveCurrent': '保存当前',
@@ -152,7 +152,7 @@ const MESSAGES = {
     'layout.deleteTitle': '删除布局方案',
     'layout.deleteBody': '确定删除布局方案 {name} 吗？（只删除方案本身，不影响皮肤）',
 
-    // ── 皮肤列表（skin-list.js） ──
+    // ── 皮肤列表（skin-list.ts） ──
     'list.loadFailed': '加载皮肤列表失败：',
     'list.empty': '还没有皮肤',
     'list.emptyHint': '点击下方「添加皮肤」安装<br>或将皮肤文件夹放入皮肤目录',
@@ -206,7 +206,7 @@ const MESSAGES = {
     'list.confirmDeleteHint': '此操作不可撤销，皮肤文件夹将被永久删除。',
     'list.deleted': '皮肤已删除',
 
-    // ── 设置面板（settings.js） ──
+    // ── 设置面板（settings.ts） ──
     'settings.title': '设置',
     'settings.autostart': '开机自启动',
     'settings.autostartHint': '系统启动时自动运行程序',
@@ -271,7 +271,7 @@ const MESSAGES = {
     'settings.logHint': '查看后端警告/报错与皮肤控制台输出（调试皮肤时定位问题）',
     'settings.logOpen': '打开日志窗口',
 
-    // ── 日志窗口（log.js） ──
+    // ── 日志窗口（log.ts） ──
     'log.title': '日志',
     'log.levelInfo': '信息',
     'log.levelWarn': '警告',
@@ -282,7 +282,7 @@ const MESSAGES = {
     'log.clear': '清空',
     'log.empty': '暂无日志',
 
-    // ── 更新弹窗（update-check.js） ──
+    // ── 更新弹窗（update-check.ts） ──
     'update.title': '发现新版本',
     'update.body': '新版本 <strong>v{latest}</strong> 已发布（当前 v{current}），是否前往 GitHub 下载页面？',
     'update.bodyDownloaded': '新版本 <strong>v{latest}</strong> 的安装包已下载完成（当前 v{current}），立即安装并重启？',
@@ -299,7 +299,7 @@ const MESSAGES = {
     'update.progressBytes': '{source} · 已下载 {mb} MB',
     'update.verifying': '正在校验安装包…',
 
-    // ── 皮肤配置面板（skin-editor.js） ──
+    // ── 皮肤配置面板（skin-editor.ts） ──
     'editor.byAuthor': '作者：',
     'editor.tabWindow': '窗口',
     'editor.tabSkin': '皮肤设置',
@@ -394,7 +394,7 @@ const MESSAGES = {
     'editor.stepDecrease': '减小',
     'editor.stepIncrease': '增大',
 
-    // ── 安装引导页（install-wizard.js） ──
+    // ── 安装引导页（install-wizard.ts） ──
     'wizard.title': '安装皮肤包',
     'wizard.checking': '正在检查皮肤包…',
     'wizard.invalid': '不是有效的皮肤包',
@@ -473,7 +473,7 @@ const MESSAGES = {
     'common.setFailed': 'Failed to save: ',
     'common.deleteSkin': 'Delete Skin',
 
-    // ── Main window shell (app.js) ──
+    // ── Main window shell (app.ts) ──
     'app.subtitle': 'Desktop Skin Manager',
     // Title bar warning badges (red = elevated first, yellow = outdated runtime second)
     'app.warnElevated': 'Admin',
@@ -507,7 +507,7 @@ const MESSAGES = {
     'app.hotkeyFailed': 'Failed to register the global hotkey "{hotkey}" — it may be taken by another app. Change it in Settings.',
     'app.rendererFallback': 'The experimental "shared skin renderer process" switch was auto-disabled after repeated renderer crashes — per-skin renderers resume after a full restart. Re-enable it in Settings to keep experimenting.',
 
-    // ── About panel (about.js) ──
+    // ── About panel (about.ts) ──
     'about.title': 'About',
     'about.repo': 'Repository',
     'about.open': 'Open',
@@ -521,7 +521,7 @@ const MESSAGES = {
     'about.upToDate': "You're on the latest version",
     'about.checkFailed': 'Update check failed: ',
 
-    // ── Focus Mode (focus.js) ──
+    // ── Focus Mode (focus.ts) ──
     'focus.title': 'Focus Mode',
     // Nav-rail button label: "Focus Mode" overflows the rail and gets
     // truncated, so the label uses the short form; the hover tooltip
@@ -556,7 +556,7 @@ const MESSAGES = {
     'focus.cardUnloaded': '{count} skins unloaded',
     'focus.cardFrozen': '{count} skins frozen',
 
-    // ── Layouts (layouts.js) ──
+    // ── Layouts (layouts.ts) ──
     'layout.title': 'Layouts',
     'layout.subtitle': 'Save your desktop arrangement, restore in one click',
     'layout.saveCurrent': 'Save Current',
@@ -584,7 +584,7 @@ const MESSAGES = {
     'layout.deleteTitle': 'Delete Layout',
     'layout.deleteBody': 'Delete layout {name}? (Only the preset is deleted — skins are not affected)',
 
-    // ── Skin list (skin-list.js) ──
+    // ── Skin list (skin-list.ts) ──
     'list.loadFailed': 'Failed to load the skin list: ',
     'list.empty': 'No skins yet',
     'list.emptyHint': 'Click "Add Skin" below to install one,<br>or drop a skin folder into the skins directory',
@@ -638,7 +638,7 @@ const MESSAGES = {
     'list.confirmDeleteHint': 'This cannot be undone. The skin folder will be permanently deleted.',
     'list.deleted': 'Skin deleted',
 
-    // ── Settings panel (settings.js) ──
+    // ── Settings panel (settings.ts) ──
     'settings.title': 'Settings',
     'settings.autostart': 'Launch at login',
     'settings.autostartHint': 'Run automatically when the system starts',
@@ -703,7 +703,7 @@ const MESSAGES = {
     'settings.logHint': 'View backend warnings/errors and skin console output (for debugging skins)',
     'settings.logOpen': 'Open Log Window',
 
-    // ── Log window (log.js) ──
+    // ── Log window (log.ts) ──
     'log.title': 'Logs',
     'log.levelInfo': 'Info',
     'log.levelWarn': 'Warn',
@@ -714,7 +714,7 @@ const MESSAGES = {
     'log.clear': 'Clear',
     'log.empty': 'No log entries',
 
-    // ── Update dialog (update-check.js) ──
+    // ── Update dialog (update-check.ts) ──
     'update.title': 'Update Available',
     'update.body': 'Version <strong>v{latest}</strong> is available (current: v{current}). Open the GitHub download page?',
     'update.bodyDownloaded': 'The installer for <strong>v{latest}</strong> has been downloaded (current: v{current}). Install now and restart?',
@@ -731,7 +731,7 @@ const MESSAGES = {
     'update.progressBytes': '{source} · {mb} MB downloaded',
     'update.verifying': 'Verifying installer…',
 
-    // ── Skin config panel (skin-editor.js) ──
+    // ── Skin config panel (skin-editor.ts) ──
     'editor.byAuthor': 'By ',
     'editor.tabWindow': 'Window',
     'editor.tabSkin': 'Skin Settings',
@@ -826,7 +826,7 @@ const MESSAGES = {
     'editor.stepDecrease': 'Decrease',
     'editor.stepIncrease': 'Increase',
 
-    // ── Install wizard (install-wizard.js) ──
+    // ── Install wizard (install-wizard.ts) ──
     'wizard.title': 'Install Skin Package',
     'wizard.checking': 'Checking skin package…',
     'wizard.invalid': 'Not a valid skin package',

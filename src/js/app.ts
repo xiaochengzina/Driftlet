@@ -556,7 +556,7 @@ class App {
 
     if (settingsBtn) {
       settingsBtn.onclick = async () => {
-        // 防叠开由 settings.js 模块级 openSettings 负责，此处无需簿记
+        // 防叠开由 settings.ts 模块级 openSettings 负责，此处无需簿记
         await new Settings().open();
       };
     }

@@ -68,7 +68,7 @@ export default class SkinList {
   }
 
   /** 滚动渐变淡出：列表滚出顶部后给容器挂 scrolled，CSS 在顶部做渐隐
-      遮罩（卡片不再被生硬截断）。容器在外壳重绘后会被替换——app.js 的
+      遮罩（卡片不再被生硬截断）。容器在外壳重绘后会被替换——app.ts 的
       rerender 重绑后需再调一次本方法 */
   bindScrollFade(): void {
     this.container.addEventListener('scroll', () => {
@@ -709,7 +709,7 @@ export default class SkinList {
       await API.loadSkin(skinId);
       this.showToast(t('common.skinLoaded'), 'success');
       await this.refresh();
-      // 编辑器联动刷新走后端 skin-loaded 事件单一路径（app.js），
+      // 编辑器联动刷新走后端 skin-loaded 事件单一路径（app.ts），
       // 不在此直接触发——否则与事件路径并发双调 editor.load
     } catch (err) {
       this.showToast(t('common.loadFailed') + String(err), 'error');

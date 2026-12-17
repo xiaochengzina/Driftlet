@@ -4,7 +4,7 @@
  * 模式的一切集中一处：状态卡（当前态 + 进入/退出主按钮）+ 动作选择器
  *（隐藏/卸载）+ 全屏自动进入开关 + 白名单勾选清单。面板开着时模式被
  * 别处触发（热键/托盘/全屏）经 focus-mode-changed 事件即时联动。
- * toast 统一由 app.js 的事件监听弹出（面板内只更新显示，双通道会双 toast）。
+ * toast 统一由 app.ts 的事件监听弹出（面板内只更新显示，双通道会双 toast）。
  */
 import API from './api';
 import showToast from './toast';
@@ -150,7 +150,7 @@ export default class FocusPanel {
     closeOnMaskClick(overlay, () => this.close());
     $button('.panel-close', overlay).onclick = () => this.close();
 
-    // 进入/退出主按钮（忙态防连点；toast 走 app.js 的事件监听单通道）
+    // 进入/退出主按钮（忙态防连点；toast 走 app.ts 的事件监听单通道）
     const toggleBtn = $button('#focus-toggle', overlay);
     toggleBtn.onclick = async () => {
       toggleBtn.disabled = true;

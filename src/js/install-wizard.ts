@@ -46,7 +46,7 @@ export default class InstallWizard {
         </button>
       </div>
       <div class="wizard-body" id="wizard-body"></div>`;
-    // 挂 document.body（同 settings overlay）：app.js rerender()（语言切换）
+    // 挂 document.body（同 settings overlay）：app.ts rerender()（语言切换）
     // 会重写 #app.innerHTML，挂在里面会被静默销毁，detached DOM 继续空转
     document.body.appendChild(this.overlay);
 

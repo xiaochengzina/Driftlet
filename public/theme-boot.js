@@ -6,7 +6,7 @@
 //（此前 renderShell 先以浅色默认主题首绘，initTheme 的 IPC 往返后才切
 // 深色）。CSP script-src 'self' 禁内联脚本，故须独立文件。
 // 无参数或参数非法（如浏览器直开 dev server）时不动作：沿用默认浅色，
-// 由 settings.js initTheme 随后按配置矫正。
+// 由 settings.ts initTheme 随后按配置矫正。
 (function () {
   var theme = new URLSearchParams(location.search).get('theme');
   if (theme === 'light' || theme === 'dark') {

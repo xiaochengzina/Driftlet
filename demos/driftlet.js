@@ -97,7 +97,7 @@ window.Driftlet = (() => {
     createAnyDir: (path) => call('skin_create_any_dir', { path }), // file_system（含多级，已存在视为成功）
     deleteAnyPath: (path, recursive) => call('skin_delete_any_path', { path, recursive }), // file_system（目录树须 recursive: true）
     // file_system：外部文件的引用 URL（<img src> / CSS url() 直接用，不经 JS 内存）
-    // 协议源口径与管理器一致（api.js）：Windows = http://skin.localhost，其余平台 skin://localhost
+    // 协议源口径与管理器一致（api.ts）：Windows = http://skin.localhost，其余平台 skin://localhost
     fileUrl: (path) => (navigator.userAgent.includes('Windows') ? 'http://skin.localhost' : 'skin://localhost')
       + '/__fs__?path=' + encodeURIComponent(path),
     listSkins: () => call('skin_list_skins'),       // control（已安装皮肤清单：id/name/version/loaded/hidden）

@@ -110,7 +110,7 @@ export default class SkinEditor {
   async load(skinId: string): Promise<void> {
     const gen = ++this._gen;
     // 加载时间戳（2026-09 全库审查 F5）：编辑器按钮成功分支直调 load 后，
-    // 后端 skin-loaded/unloaded 事件经 app.js onLoadStateChange 会再灌一次
+    // 后端 skin-loaded/unloaded 事件经 app.ts onLoadStateChange 会再灌一次
     // ——事件侧按 (skinId, ts) 去重，刚 load 过的皮肤不重复整页重建
     this._lastLoadAt = { id: skinId, ts: Date.now() };
 
@@ -502,7 +502,7 @@ export default class SkinEditor {
           <div class="cfg-header-main">
             <h2>${esc(dispName(d))}</h2>
             <div class="subtitle">${[d.author ? t('editor.byAuthor') + esc(d.author) : '', d.version ? `v${esc(d.version)}` : ''].filter(Boolean).join(' · ')}</div>
-            <!-- 权限名称胶囊（perms.js 单一口源）：只列名称，颜色分级 -->
+            <!-- 权限名称胶囊（perms.ts 单一口源）：只列名称，颜色分级 -->
             ${renderPermChipsHTML(d.permissions)}
             ${(d.origin_name || d.origin) ? `<div class="copy-origin">${t('editor.copyOrigin', { name: esc(d.origin_name || (d.origin || '').split('@')[0]) })}${d.origin_update ? ` · <span class="copy-origin-update">${t('editor.copyOriginUpdate', { version: esc(d.origin_update) })}</span>` : ''}</div>` : ''}
           </div>
@@ -720,12 +720,12 @@ export default class SkinEditor {
   renderCustomSettings(): string {
     const schema = this.detail.settings_schema || [];
     const values = this.detail.settings_values || {};
-    // 文案选取（与 dom.js dispName 同规则的 schema 版，对称字段
+    // 文案选取（与 dom.ts dispName 同规则的 schema 版，对称字段
     // label_zh/label_en、group_zh/group_en、description_zh/description_en——
     // 旧无后缀字段名经后端 serde alias 解析进 *_zh，下发即此形态）：
     // 界面语言优先取对应语言字段，缺失回退另一语言——单语言皮肤（只填
     // 一种语言）在两种界面语言下都显示创作者提供的那种语言。
-    // 文案选取 = dom.js 的 pickLocalized（对称字段 label_zh/label_en、
+    // 文案选取 = dom.ts 的 pickLocalized（对称字段 label_zh/label_en、
     // group_zh/group_en、description_zh/description_en——单一事实源，
     // 2026-09 全库审查 S-2 收口）；分组键取当前语言的显示文案，保证同
     // 语言下同组归并
@@ -1236,7 +1236,7 @@ export default class SkinEditor {
     });
     // 显隐切换：目标隐藏态 = 当前 hidden 取反；命令参数是 visible
     //（= 目标隐藏态再取反——两个语义别搅混，曾在此写反成双向 no-op）。
-    // 编辑器重灌走后端 skins-visibility-changed 事件路径（app.js 统一监听）
+    // 编辑器重灌走后端 skins-visibility-changed 事件路径（app.ts 统一监听）
     $button('#btn-toggle-visibility', this.container)?.addEventListener('click', async (e) => {
       const btn = buttonOf(e);
       btn.disabled = true;
@@ -1269,7 +1269,7 @@ export default class SkinEditor {
       }
     });
 
-    // 皮肤专属显隐热键录制（dom.js 共享件，与设置页全局热键同交互）。
+    // 皮肤专属显隐热键录制（dom.ts 共享件，与设置页全局热键同交互）。
     // 失败（组合冲突/被占用）toast 且显示态回滚；render 重绘前必须摘除
     // 上一代的录制监听（每次 render 都换按钮元素，但 window 级监听要
     // 显式 unbind——与设置页防叠开同纪律）

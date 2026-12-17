@@ -70,7 +70,7 @@ impl SkinManifest {
     /// 显示名/简介选取：界面语言优先取对应语言字段，缺失（None 或空串）
     /// 回退另一语言——单语言皮肤（只填 name_zh 或只填 name_en）在中/英
     /// 界面下都显示创作者提供的那种语言；两个都填 = 双语皮肤随界面切换。
-    /// 任何字段组合都是合法状态，无声明开关（前端 dom.js dispName/dispDesc
+    /// 任何字段组合都是合法状态，无声明开关（前端 dom.ts dispName/dispDesc
     /// 同款规则，两边勿漂移）。全缺归一为空串，调用方不用二次判空。
     pub fn display_name(&self, lang: &str) -> String {
         pick_skin_text(lang, self.name_zh.as_deref(), self.name_en.as_deref())

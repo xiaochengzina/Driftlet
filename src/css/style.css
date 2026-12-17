@@ -384,7 +384,7 @@ img {
 
 /* hover-ok 门控：窗口隐藏/失焦时由 JS 摘除，重显后等第一次真实
    pointermove 再恢复——防止 WebView2 按隐藏前的旧光标位置重算出
-   残留的 :hover（详见 app.js bindWindowControls） */
+   残留的 :hover（详见 app.ts bindWindowControls） */
 body.hover-ok .win-btn:hover {
   background: var(--win-btn-hover);
   color: var(--text-primary);
@@ -1528,7 +1528,7 @@ body.hover-ok .layout-row.renaming:hover {
 }
 
 /* 页眉卡内的权限名称胶囊：只列名称、颜色分级（高危红/中危黄/未知灰），
-   无图标无说明——详细描述留在安装引导页（perms.js 单一口源）；
+   无图标无说明——详细描述留在安装引导页（perms.ts 单一口源）；
    未声明权限时给中性说明行（「未声明」也是用户要知道的状态） */
 .perm-chips {
   display: flex;
@@ -2813,7 +2813,7 @@ body.hover-ok .action-btn.danger:not(:disabled):hover {
   to { transform: none; opacity: 1; }
 }
 
-/* 向上淡出（单例提示，见 src/js/toast.js）：0.2s 收在 300ms UI 预算内 */
+/* 向上淡出（单例提示，见 src/js/toast.ts）：0.2s 收在 300ms UI 预算内 */
 .toast-out {
   animation: toastOut 0.2s var(--ease-out) forwards;
   pointer-events: none;
@@ -3105,7 +3105,7 @@ body.hover-ok .panel-close:hover {
   animation-duration: 0.25s;
 }
 
-/* 面板内重绘（layouts.js rerender）换 DOM 但不重放入场——遮罩淡入不重演，
+/* 面板内重绘（layouts.ts rerender）换 DOM 但不重放入场——遮罩淡入不重演，
    否则任何行操作都闪一次「窗口重新打开」（实机反馈：输入/覆盖/编辑/删除/
    重命名等每次操作都闪）。首开不走此类，动画照常 */
 .confirm-overlay.no-anim {
@@ -3855,7 +3855,7 @@ body.hover-ok .theme-btn:not(:disabled):hover {
 }
 
 
-/* ── 日志窗口（log.html / log.js）── */
+/* ── 日志窗口（log.html / log.ts）── */
 
 body.log-window #app {
   display: flex;

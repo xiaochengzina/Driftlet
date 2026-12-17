@@ -4,7 +4,7 @@
  *
  * 把 2026-09 全量文档审查发现的「靠人记」漂移项固化成自动闸门：
  *   1. 版本号四处一致（package.json / package-lock.json ×2 / Cargo.toml / tauri.conf.json）
- *   2. i18n 中英键对等（src/js/i18n.js 两个字典的键集合逐一对称）
+ *   2. i18n 中英键对等（src/js/i18n.ts 两个字典的键集合逐一对称）
  *   3. 三对双版文档结构对拍（章节数与代码块数两版相等——不钉死数字，等式即不变量；
  *      文件缺失在本项即报错）
  *
@@ -44,7 +44,7 @@ console.log("[1/3] 版本号四处一致");
 // ─── 2. i18n 中英键对等 ───
 console.log("[2/3] i18n 中英键对等");
 {
-  const src = await readFile(join(root, "src/js/i18n.js"), "utf8");
+  const src = await readFile(join(root, "src/js/i18n.ts"), "utf8");
   const starts = [...src.matchAll(/^  ('zh-CN'|en): \{/gm)];
   const blocks = {};
   for (let i = 0; i < starts.length; i++) {

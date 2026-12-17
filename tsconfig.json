@@ -16,11 +16,11 @@
     "noFallthroughCasesInSwitch": true,
     "noImplicitThis": true,
     "noImplicitReturns": true,
-    "noUncheckedIndexedAccess": true,
-    "allowJs": true,
-    "checkJs": true
+    "noUncheckedIndexedAccess": true
   },
+  // src/js 已全部是 .ts（2026-12-18 迁移完成），不再需要 allowJs/checkJs。
   // vite.config.ts 刻意不纳入：它需要 @types/node（node:url / process），
-  // 为一行构建配置再拉一个依赖不划算，且它不参与产物
+  // 为一行构建配置再拉一个依赖不划算，且它不参与产物。
+  // public/theme-boot.js 同理不纳入：它是 <script> 直出的经典脚本，不在模块图里。
   "include": ["src/js", "src/types"]
 }

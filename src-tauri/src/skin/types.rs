@@ -37,7 +37,7 @@ pub struct Skin {
 pub struct SkinInfo {
     pub id: String,
     /// 中文皮肤名（manifest 的 name_zh——旧字段名 name 经 alias 解析进这里；
-    /// 前端 dom.js dispName 按界面语言选取，缺失/为空回退 name_en）
+    /// 前端 dom.ts dispName 按界面语言选取，缺失/为空回退 name_en）
     pub name_zh: String,
     /// 英文皮肤名（同 name_zh 的选取规则）
     pub name_en: Option<String>,

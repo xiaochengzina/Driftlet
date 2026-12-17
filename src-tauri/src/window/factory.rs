@@ -912,7 +912,7 @@ pub fn create_skin_window(
     //    URL 首段必须是磁盘文件夹名而非皮肤 id：protocol.rs 按首段拼
     //    skins_dir 下的真实文件路径；文件夹直装时 id 可能是 slugify 派生值
     //    （如中文文件夹名），id ≠ 文件夹名，用 id 必 404。前端预览图
-    //    （api.js assetUrl 取路径末两段）同样按文件夹名拼 URL。
+    //    （api.ts assetUrl 取路径末两段）同样按文件夹名拼 URL。
     //
     //    例外——网页皮肤（entry 为 http(s) URL）：窗口直接加载站点页面，
     //    不走 skin:// 协议、不注入桥（页面上没有拖动区/右键菜单/命令通道；
@@ -1746,7 +1746,7 @@ pub fn flush_pending_drag_saves(app: &AppHandle) {
 /// The in-memory config is updated immediately — reload reads config from
 /// memory, so a reload right after a drag keeps the new position even
 /// before the debounced disk flush runs.  This lives in the backend
-/// (previously in skin-editor.js) so dragging saves regardless of whether
+/// (previously in skin-editor.ts) so dragging saves regardless of whether
 /// the manager's config panel is open for this skin.
 fn save_dragged_position(app: &AppHandle, skin_id: &str, x: i32, y: i32) {
     {

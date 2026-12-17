@@ -6,7 +6,7 @@ use std::path::Path;
 const CONFIG_FILENAME: &str = "config.json";
 
 /// 当前生效主题（"light" / "dark"）：config.theme 为 auto 时按本地小时折算
-///（06–18 浅色，否则深色——与前端 settings.js timeBasedTheme 同规则）。
+///（06–18 浅色，否则深色——与前端 settings.ts timeBasedTheme 同规则）。
 /// 桥烘焙（protocol.rs serve）与 set_theme 推送共用此解析。
 /// 落点 = 本模块（2026-09 审查：此前住 commands.rs，协议层 protocol.rs
 /// 反向引用命令层——依赖方向违反；主题解析只读 config + 本地小时）。

@@ -233,7 +233,7 @@ export default class Settings {
       }
     };
 
-    // 标题栏警告徽标开关（持久化 + 即时重绘：通知 app.js 重取检测态渲染）
+    // 标题栏警告徽标开关（持久化 + 即时重绘：通知 app.ts 重取检测态渲染）
     $input('#cfg-tbwarnings', overlay).onchange = async (e) => {
       const on = inputOf(e).checked;
       try {

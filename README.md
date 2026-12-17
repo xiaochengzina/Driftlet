@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/xiaochengzina/Driftlet/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaochengzina/Driftlet/actions/workflows/ci.yml) [![License: GPL v3](https://img.shields.io/github/license/xiaochengzina/Driftlet)](LICENSE) [![GitHub release](https://img.shields.io/github/v/release/xiaochengzina/Driftlet)](https://github.com/xiaochengzina/Driftlet/releases) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 
-一款基于 Tauri 2 + Vite / 原生 JavaScript 构建的 Windows 桌面皮肤管理器——既是桌面挂件平台，也是桌面工具平台。支持将网页以桌面小部件（Widget）形式呈现，提供透明窗口、无边框窗口、窗口置顶以及固定窗口至桌面。
+一款基于 Tauri 2 + Vite / 原生 TypeScript 构建的 Windows 桌面皮肤管理器——既是桌面挂件平台，也是桌面工具平台。支持将网页以桌面小部件（Widget）形式呈现，提供透明窗口、无边框窗口、窗口置顶以及固定窗口至桌面。
 
 **Driftlet 有两条产品属性**：一是**桌面美化 / 挂件**（把网页做成常驻桌面的小组件，好看就是第一目的）；二是**桌面工具**（把网页做成能干活的桌面小工具——读信息、控本机、出结果）。两者共用同一份 `skin.json` 规范、同一套 13 种权限模型、同一个渲染容器：**不是两个产品，是同一件事的两种用法。**
 
@@ -103,7 +103,7 @@ npm run tauri build
 
 ```
 ├── src/                  # 前端源码
-│   ├── js/               # 原生 JS（app.js 入口）
+│   ├── js/               # 原生 TypeScript（app.ts 入口）
 │   └── css/              # 样式
 ├── src-tauri/src/        # Rust 后端
 │   ├── commands.rs       # Tauri IPC 命令（管理器命令统一 require_manager 把关）

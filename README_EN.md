@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/xiaochengzina/Driftlet/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaochengzina/Driftlet/actions/workflows/ci.yml) [![License: GPL v3](https://img.shields.io/github/license/xiaochengzina/Driftlet)](LICENSE) [![GitHub release](https://img.shields.io/github/v/release/xiaochengzina/Driftlet)](https://github.com/xiaochengzina/Driftlet/releases) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 
-A Windows desktop skin manager built with Tauri 2 + Vite / vanilla JavaScript — a desktop-widget platform that is equally a desktop-utility platform. It presents web pages as desktop widgets, offering transparent windows, frameless windows, always on top, and pin to desktop.
+A Windows desktop skin manager built with Tauri 2 + Vite / vanilla TypeScript — a desktop-widget platform that is equally a desktop-utility platform. It presents web pages as desktop widgets, offering transparent windows, frameless windows, always on top, and pin to desktop.
 
 **Driftlet carries two product identities**: it is a **desktop beautification / widget** tool — turning a web page into a small permanent fixture on your desktop, where looking good is the whole point — and it is a **desktop utility** platform (turning a web page into a little tool that actually works — reading information, driving the machine, producing output). Both share one `skin.json` spec, one 13-permission model, and one rendering container: **not two products — two uses of the same one.**
 
@@ -103,7 +103,7 @@ npm run tauri build
 
 ```
 ├── src/                  # Frontend source
-│   ├── js/               # Vanilla JS (app.js entry)
+│   ├── js/               # Vanilla TypeScript (app.ts entry)
 │   └── css/              # Styles
 ├── src-tauri/src/        # Rust backend
 │   ├── commands.rs       # Tauri IPC commands (manager commands uniformly guarded by require_manager)
