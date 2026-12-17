@@ -1574,7 +1574,7 @@ pub fn open_external(
 }
 
 /// Open with the OS default handler (browser / associated app).  Windows
-/// uses ShellExecuteW directly — the shell plugin's `open` is deprecated.
+/// uses ShellExecuteW directly (no plugin in the path).
 /// pub(crate)：管理器的「前往下载」（commands::open_release_page）也走这里。
 #[cfg(target_os = "windows")]
 pub(crate) fn open_target_impl(target: &str, lang: &str) -> Result<(), String> {

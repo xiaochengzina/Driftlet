@@ -7,7 +7,7 @@
 //!   （startup_recover，启动 = 全新桌面，不带着模式复活）。
 //! - 会话面 = RUNTIME（trigger/suppressed/busy/全屏沿跟踪），不落盘。
 //! - 动作分流按「进入时生效档」还原（模式期间改偏好档不错配）。
-//! - 白名单（skin_settings.*.focus_exempt）两档都豁免；模式期间用户手动
+//! - 白名单（skin_settings.*.focus_exempt）三档都豁免；模式期间用户手动
 //!   加载/卸载优先于模式（新加载放行、快照里被卸载的恢复时跳过）。
 
 use std::collections::HashSet;
