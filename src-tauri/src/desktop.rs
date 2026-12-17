@@ -54,23 +54,21 @@ mod imp {
     use std::os::windows::ffi::OsStringExt;
     use std::ptr::null_mut;
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
 
     use std::sync::atomic::{AtomicU64, Ordering};
     use tauri::AppHandle;
 
-    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::System::SystemInformation::GetTickCount64;
     use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
     use windows::Win32::UI::WindowsAndMessaging::{
         BeginDeferWindowPos, DeferWindowPos, DispatchMessageW, EVENT_SYSTEM_FOREGROUND,
         EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EndDeferWindowPos, FindWindowExW,
-        GW_CHILD, GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow,
-        GetShellWindow, GetSystemMetrics, GetWindow, GetWindowLongPtrW, GetWindowRect,
-        GetWindowThreadProcessId, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, IsIconic, IsWindow,
-        IsWindowVisible, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
-        PeekMessageW, QS_ALLINPUT, SET_WINDOW_POS_FLAGS, SW_HIDE, SW_RESTORE, SW_SHOW,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE,
+        GW_HWNDNEXT, GW_HWNDPREV, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetShellWindow,
+        GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_BOTTOM, HWND_NOTOPMOST,
+        HWND_TOP, IsIconic, IsWindow, IsWindowVisible, MSG, MWMO_INPUTAVAILABLE,
+        MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SET_WINDOW_POS_FLAGS,
+        SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE,
         SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINEVENT_OUTOFCONTEXT,
         WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
@@ -541,86 +539,7 @@ mod imp {
             pid_a == pid_b
         }
     }
-
-    // ── 壁纸层移除的一次性迁移重绘 ───────────────────────────────────────
-
-    /// 壁纸层移除的升级路径兜底（不是壁纸层功能的残留）：旧版本把皮肤
-    /// 钉进壁纸 WorkerW 的用户，其壁纸表面可能留有黑色窗形破洞（旧版无
-    /// 任何自愈，且洞不自愈）；升级到无壁纸层版本后这些洞无人清理，会
-    /// 长期留在用户壁纸上。`normalize_mode_flags` 迁移到 wallpaper_layer
-    /// 条目时调用一次：对所有候选壁纸表面做 SW_HIDE→SW_SHOW 强制全表面
-    /// 重绘（实测唯一可愈手段）。后台线程 1 秒延迟执行（等启动稳定），
-    /// 无迁移配置时零成本。
-    pub fn repaint_wallpaper_surfaces_once() {
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(1000));
-            unsafe {
-                let Some(shell) = get_default_shell_window() else {
-                    return;
-                };
-                let host = get_desktop_icons_host_window().unwrap_or(HWND(null_mut()));
-                let mut surfaces: Vec<HWND> = Vec::new();
-                // 经典形态：全屏可见的顶层 WorkerW（≠图标宿主）
-                let mut w = HWND(null_mut());
-                loop {
-                    w = FindWindowExW(Some(HWND(null_mut())), Some(w), w!("WorkerW"), None)
-                        .unwrap_or(HWND(null_mut()));
-                    if w.0.is_null() {
-                        break;
-                    }
-                    if w != host && is_fullscreen_visible(w) {
-                        surfaces.push(w);
-                    }
-                }
-                // 24H2+ 形态：Progman 的全屏 WorkerW 子窗（≠图标宿主）
-                let mut child = GetWindow(shell, GW_CHILD).unwrap_or(HWND(null_mut()));
-                while !child.0.is_null() {
-                    if child != host && is_fullscreen_visible(child) && class_is(child, "WorkerW") {
-                        surfaces.push(child);
-                    }
-                    child = GetWindow(child, GW_HWNDNEXT).unwrap_or(HWND(null_mut()));
-                }
-                for s in surfaces {
-                    if IsWindow(Some(s)).as_bool() {
-                        log::info!(
-                            "migration: repaint wallpaper surface {:p} (hide->show)",
-                            s.0
-                        );
-                        let _ = ShowWindow(s, SW_HIDE);
-                        std::thread::sleep(Duration::from_millis(60));
-                        let _ = ShowWindow(s, SW_SHOW);
-                    }
-                }
-            }
-        });
-    }
-
-    /// 全屏可见判定：系统常驻一批 136x39 的隐藏 WorkerW，按「可见 +
-    /// 不小于主屏」过滤。
-    fn is_fullscreen_visible(h: HWND) -> bool {
-        unsafe {
-            if !IsWindowVisible(h).as_bool() {
-                return false;
-            }
-            let mut rc = RECT::default();
-            if GetWindowRect(h, &mut rc).is_err() {
-                return false;
-            }
-            (rc.right - rc.left)
-                >= GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN)
-                && (rc.bottom - rc.top)
-                    >= GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN)
-        }
-    }
-
-    fn class_is(h: HWND, name: &str) -> bool {
-        unsafe {
-            let mut buf = [0u16; 64];
-            let n = GetClassNameW(h, &mut buf);
-            n > 0 && String::from_utf16_lossy(&buf[..n as usize]) == name
-        }
-    }
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{Pinner, repaint_wallpaper_surfaces_once};
+pub use imp::Pinner;

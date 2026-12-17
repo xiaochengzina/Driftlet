@@ -100,7 +100,7 @@
 | `desktop.rs` | Pin-to-desktop pinner (250 ms z-order adjacency watchdog — deliberately no helper window, no state machine) |
 | `skin/types.rs` | Strong types: SkinManifest / SkinSettingKind (23 controls) / SkinRuntimeConfig / AppConfig |
 | `skin/loader.rs` | Skin-directory scan, skin.json validation, window-defaults normalization |
-| `skin/config.rs` | config.json IO (load-time normalization, atomic save_config, v1→v2 migration, orphan pruning) |
+| `skin/config.rs` | config.json IO (load-time normalization, atomic save_config, orphan pruning) |
 | `skin/settings.rs` | Per-skin settings.json (user overrides) IO |
 | `skin/package.rs` | .dskin validation & staging install, safety limits, copy_dir_recursive protections |
 | `skin/protocol.rs` | The skin:// protocol handler + the injected bridge script (`inject_bridge`) |
@@ -180,7 +180,7 @@ The root causes and defenses behind the "classic title bar sometimes appears" bu
 - Icon-host lookup uses **no version heuristics** (both forms are accepted: Progman directly containing DefView, and a top-level WorkerW containing DefView).
 - The z-order must sit **immediately above** the icon window — below it, the desktop ListView (SysListView32) swallows every click.
 - When pinned, set `WS_EX_TOOLWINDOW` and clear `WS_EX_APPWINDOW` (invisible to taskbar/Alt+Tab, double insurance); when unpinning **clear both bits** (once only one was cleared). Fall back to HWND_TOP when topping z-order; verify the window's process ownership before touching it (never act on a recycled hwnd).
-- "Always on top" and "pin to desktop" are mutually exclusive, exactly one always on (pin by default); config load normalizes both-on/both-off to pin (`normalize_mode_flags`, including the wallpaper_layer migration).
+- "Always on top" and "pin to desktop" are mutually exclusive, exactly one always on (pin by default); config load normalizes both-on/both-off to pin (`normalize_mode_flags`).
 - **The alternative "parent the skin window to the desktop" approach was evaluated and rejected** (2026-09): probes proved the z-order works (the child rides the parent's band atomically — no 250 ms repair window), but three structural costs killed it — hard clipping to a single monitor (Progman only spans the primary), an explorer.exe restart destroys and rebuilds every skin, and reliance on undocumented internals (the same risk class as the removed wallpaper layer); the full evidence and the re-evaluation checklist live in critical-mechanisms' "The desktop-parent-window approach (evaluated, rejected)" section — walk that checklist before revisiting.
 
 ### 7.3 Position lock
@@ -219,7 +219,7 @@ The toggle is the bridged `__DESK_PP__.positionLocked`; baked at creation via th
 ### 7.8 DPI, virtual displays, and the wallpaper layer
 
 - **The black-background root cause: WebView2 visual-tree misplacement on inconsistent-DPI virtual displays** (proven on a GameViewer virtual screen + Win10 21H2 @125%): remote-desktop software's virtual displays (GameViewer/Sunlogin and other IddCx screens) report contradictory DPIs, and WebView2's rasterization scale misaligns. Platform-side detection/handling lives in the code; **skin-author side**: sizes are always logical pixels (§7.5).
-- **The wallpaper layer is removed** (SetParent-ing the skin into WorkerW/Progman as a child window = below desktop icons, above the wallpaper, physically mouse-immune): it depended on a full set of undocumented internals (the Progman/WorkerW/DefView class names, the 0x052C message) — too fragile, abandoned wholesale, with its need now served by pin-to-desktop + click-through. Old `wallpaper_layer:true` configs migrate to pin-to-desktop via normalize_mode_flags (the field is deprecated, kept only for migration); leftover black holes in the wallpaper surface get a one-time forced repaint (`repaint_wallpaper_surfaces_once`). **Kept**: the `Destroyed` patch for dead window handles (killed processes never post WM_DESTROY) in vendored tauri-runtime-wry.
+- **The wallpaper layer is removed** (SetParent-ing the skin into WorkerW/Progman as a child window = below desktop icons, above the wallpaper, physically mouse-immune): it depended on a full set of undocumented internals (the Progman/WorkerW/DefView class names, the 0x052C message) — too fragile, abandoned wholesale, with its need now served by pin-to-desktop + click-through. The `wallpaper_layer` config field and its migration fallback (including the one-time wallpaper repaint `repaint_wallpaper_surfaces_once`) were retired together in 2026-12; a leftover key of that name is ignored as an unknown field. **Kept**: the `Destroyed` patch for dead window handles (killed processes never post WM_DESTROY) in vendored tauri-runtime-wry.
 
 ### 7.9 Preview capture (capture.rs)
 
@@ -368,7 +368,7 @@ The manager renderer's ~80 MB is the biggest resident block besides skins; the s
 
 ## 13. Testing, real-machine, and release
 
-- **Full backend tests**: `cargo test --manifest-path src-tauri/Cargo.toml` (mandatory after changes; currently 174 items — the policy table's three completeness tests, the window-broadcast completeness scan, snapping regressions, package safety, backup rollback, update verification, …; hardware probes are ignored and run manually).
+- **Full backend tests**: `cargo test --manifest-path src-tauri/Cargo.toml` (mandatory after changes; currently 167 items — the policy table's three completeness tests, the window-broadcast completeness scan, snapping regressions, package safety, backup rollback, update verification, …; hardware probes are ignored and run manually).
 - **Frontend build**: `npx vite build` (multi-page: index + log).
 - **On-machine verification**: **before every formal release the maintainer personally walks the main paths with the release-candidate installer** — no pass, no release.
 - **Isles self-containment gate**: `node examples/sync-shared.cjs --check` (a CI step) — `examples/shared/` is the single source of truth for tokens.css / base.css / base.js and the copies inside each skin folder must match byte-for-byte, so drift fails the build; sync with `node examples/sync-shared.cjs` (no flag).

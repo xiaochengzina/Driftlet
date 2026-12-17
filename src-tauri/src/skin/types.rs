@@ -375,13 +375,6 @@ pub struct SkinRuntimeConfig {
     pub opacity: f64,
     pub always_on_top: bool,
     pub on_desktop: bool,
-    /// **已移除（deprecated）**：壁纸层功能已随本版本删除（维护成本定论，
-    /// 见 docs/关键机制.md「壁纸层（已移除）」）。此字段仅为 serde 读取
-    /// 旧 config 并交由 `normalize_mode_flags` 迁移为贴桌面而保留——任何
-    /// 新代码不得使用；迁移后保存即恒为 false。
-    #[serde(default)]
-    #[deprecated = "壁纸层已移除；仅为读取并迁移旧配置保留，勿用于新代码"]
-    pub wallpaper_layer: bool,
     pub x: Option<i32>,
     pub y: Option<i32>,
     pub width: u32,
@@ -428,13 +421,11 @@ pub struct SkinRuntimeConfig {
 impl SkinRuntimeConfig {
     /// 按 skin.json 的 window 默认值构造（尚未持久化过配置的皮肤）：
     /// 位置 x/y 与用户覆盖项（resizable/zoom 等）保持未设，跟随默认值。
-    #[allow(deprecated)]
     pub fn from_manifest(manifest: &SkinManifest) -> Self {
         Self {
             opacity: manifest.window.opacity,
             always_on_top: manifest.window.always_on_top,
             on_desktop: manifest.window.on_desktop,
-            wallpaper_layer: false,
             x: None,
             y: None,
             width: manifest.window.width,
@@ -453,7 +444,6 @@ impl SkinRuntimeConfig {
 }
 
 impl Default for SkinRuntimeConfig {
-    #[allow(deprecated)]
     fn default() -> Self {
         Self {
             opacity: 1.0,
@@ -461,7 +451,6 @@ impl Default for SkinRuntimeConfig {
             // on-desktop, so a fresh skin starts pinned, not topmost.
             always_on_top: false,
             on_desktop: true,
-            wallpaper_layer: false,
             x: None,
             y: None,
             width: 300,

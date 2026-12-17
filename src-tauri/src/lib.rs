@@ -263,18 +263,6 @@ pub fn run() {
                 );
             }
 
-            // v1→v2 迁移：皮肤设置页用户值从 config.json 的
-            // skin_settings[id].custom 迁到各皮肤文件夹的 settings.json。
-            // 必须在 load_config 之前跑，之后读入的配置即无 custom 键。
-            config::migrate_v1_custom_settings(
-                &config_dir,
-                &skins
-                    .iter()
-                    .map(|s| (s.id.clone(), s.directory.clone()))
-                    .collect::<Vec<_>>(),
-                &unparseable_exempt,
-            );
-
             // Load config
             let mut app_config = config::load_config(&config_dir);
 
