@@ -56,6 +56,10 @@ jobs:
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml
           cargo test --manifest-path tools/skin-schema/Cargo.toml
+      # 前端 IPC 载荷类型由 ts-rs 从 Rust 生成（cargo test 顺带导出到 src/js/types/gen）。
+      # 改了结构体却没提交生成物 → 这里红，前端类型不会悄悄落后于后端。
+      - name: IPC bindings up to date
+        run: git diff --exit-code -- src/js/types/gen
       # 清单契约由 tools/skin-schema 单点承载（宿主与 pack-skin 同依赖它），
       # 不存在需要人肉对拍的镜像；这里只证明打包端可构建。
       - name: pack-skin builds

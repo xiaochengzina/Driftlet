@@ -371,6 +371,7 @@ The manager renderer's ~80 MB is the biggest resident block besides skins; the s
 ## 13. Testing, real-machine, and release
 
 - **Full backend tests**: `cargo test --manifest-path src-tauri/Cargo.toml` (mandatory after changes; currently 167 items — the policy table's three completeness tests, the window-broadcast completeness scan, snapping regressions, package safety, backup rollback, update verification, …; hardware probes are ignored and run manually).
+- **Frontend type gate**: `npm run typecheck` (`allowJs + checkJs`, the whole `src/js/` tree is checked); IPC payload types are generated from the Rust structs by ts-rs into `src/js/types/gen/` during `cargo test`, and CI runs `git diff --exit-code` so a struct change without regenerated bindings cannot merge.
 - **Frontend build**: `npx vite build` (multi-page: index + log).
 - **On-machine verification**: **before every formal release the maintainer personally walks the main paths with the release-candidate installer** — no pass, no release.
 - **Isles self-containment gate**: `node examples/sync-shared.cjs --check` (a CI step) — `examples/shared/` is the single source of truth for tokens.css / base.css / base.js and the copies inside each skin folder must match byte-for-byte, so drift fails the build; sync with `node examples/sync-shared.cjs` (no flag).

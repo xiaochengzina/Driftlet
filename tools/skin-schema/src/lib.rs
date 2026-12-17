@@ -102,6 +102,8 @@ pub fn pick_skin_text(lang: &str, zh: Option<&str>, en: Option<&str>) -> String 
 
 /// One option of a "select" setting.  `label_zh` falls back to `value` in the UI
 /// (旧字段名 `label` 经 alias 继续被接受，同 SkinManifest::name_zh).
+#[derive(ts_rs::TS)]
+#[ts(export, export_to = "../../src/js/types/gen/")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkinSettingOption {
     pub value: String,
@@ -113,6 +115,8 @@ pub struct SkinSettingOption {
     pub label_en: Option<String>,
 }
 
+#[derive(ts_rs::TS)]
+#[ts(export, export_to = "../../src/js/types/gen/")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SkinSettingKind {
@@ -171,6 +175,8 @@ pub enum SkinSettingKind {
 }
 
 /// A custom setting declared by the skin author in skin.json "settings".
+#[derive(ts_rs::TS)]
+#[ts(export, export_to = "../../src/js/types/gen/")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkinSettingDef {
     pub key: String,
@@ -197,6 +203,7 @@ pub struct SkinSettingDef {
     #[serde(default)]
     pub group_en: Option<String>,
     #[serde(default)]
+    #[ts(type = "unknown")]
     pub default: Option<serde_json::Value>,
     /// Number / stepper settings only: inclusive bounds applied on save.
     #[serde(default)]

@@ -89,6 +89,11 @@ windows = { version = "0.61", features = [
   "Win32_Foundation"
 ] }
 
+[dev-dependencies]
+# 前端 IPC 载荷类型由 Rust 生成（见 skin/types.rs 与 commands.rs 的 cfg_attr(test) 派生）。
+# 只在测试构建里存在，不进发布产物；导出目录 src/js/types/gen/。
+ts-rs = "12"
+
 [profile.release]
 lto = true
 codegen-units = 1

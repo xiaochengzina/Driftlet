@@ -7,6 +7,9 @@ description = "Driftlet 皮肤清单与打包契约的唯一事实源（宿主 s
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 前端 IPC 载荷类型生成：本 crate 是依赖，宿主测试构建不会以 cfg(test) 编译它，
+# 故 TS 派生无条件启用（ts-rs 只加 impl，不产出运行时代码，release 里被消除）。
+ts-rs = "12"
 
 [lib]
 name = "skin_schema"

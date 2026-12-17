@@ -2373,6 +2373,8 @@ pub fn take_update_auto_checked(window: tauri::WebviewWindow, app: AppHandle) ->
 // ─── 专注模式（语义定案见 focus.rs 模块头） ───
 
 /// 专注模式面板读态
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(serde::Serialize)]
 pub struct FocusModeInfo {
     active: bool,
@@ -3685,6 +3687,8 @@ pub fn set_layouts(
 
 /// apply_layout 的返回：applied = 成功应用的皮肤数；skipped = 方案里但
 /// 磁盘已不存在的皮肤 id（前端提示「这些皮肤已被删除」）
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(serde::Serialize)]
 pub struct LayoutApplyOutcome {
     pub applied: u32,
@@ -3762,6 +3766,8 @@ pub fn list_system_fonts(window: tauri::WebviewWindow) -> Result<Vec<String>, St
 /// Enumerate GPU adapters for the manager's `gpu_adapter` setting control
 ///（下拉项展示型号名，值存 LUID）。名称可重复、枚举顺序会变，LUID 才是
 /// 稳定标识——皮肤侧按 LUID 精确匹配，失配回退首项。
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(serde::Serialize)]
 pub struct GpuAdapterItem {
     pub name: String,
@@ -3793,6 +3799,8 @@ pub fn list_gpu_adapters(window: tauri::WebviewWindow) -> Result<Vec<GpuAdapterI
 /// `printer` 入参直接吃的标识，没有第二个稳定 id 可存。删机/改名后皮肤手里
 /// 的旧名字传给 `skin_print` 会回报 `printer_unavailable`（不会静默换机），
 /// 配置页则把当前值原样保留成一项，防显示跳变。
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(serde::Serialize)]
 pub struct PrinterItem {
     pub name: String,

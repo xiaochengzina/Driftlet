@@ -31,6 +31,8 @@ pub struct Skin {
 }
 
 /// Lightweight info sent to frontend for listing
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Serialize)]
 pub struct SkinInfo {
     pub id: String,
@@ -56,6 +58,8 @@ pub struct SkinInfo {
 }
 
 /// Full detail for config panel
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Serialize)]
 pub struct SkinDetail {
     pub id: String,
@@ -83,6 +87,7 @@ pub struct SkinDetail {
     pub settings_schema: Vec<SkinSettingDef>,
     /// Effective custom setting values (schema defaults merged with persisted
     /// overrides), keyed by setting key
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub settings_values: serde_json::Map<String, serde_json::Value>,
     /// 副本来源标记原串（"<源id>@<创建时源版本>"；非副本为 None）
     pub origin: Option<String>,
@@ -94,6 +99,8 @@ pub struct SkinDetail {
 }
 
 /// Per-skin runtime configuration (persisted)
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkinRuntimeConfig {
     pub opacity: f64,
@@ -192,6 +199,8 @@ impl Default for SkinRuntimeConfig {
 }
 
 /// Global application config persisted to disk
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub version: u32,
@@ -318,6 +327,8 @@ fn default_focus_mode_action() -> String {
 /// 专注模式态（config.json 持久化，崩溃安全）：active 标志 + 进入时生效的
 /// 动作档 + 受影响皮肤快照。用户偏好档在 AppConfig.focus_mode_action；模式
 /// 期间改档不影响本次模式的还原口径（退出按进入档还原）。
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FocusModeState {
     #[serde(default)]
@@ -339,6 +350,8 @@ fn default_theme() -> String {
 }
 
 /// 皮肤分组。`collapsed` 持久化折叠态；组顺序 = AppConfig.skin_groups 数组序
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkinGroup {
     pub id: String,
@@ -349,6 +362,8 @@ pub struct SkinGroup {
 
 /// 布局方案（命名的桌面布置快照）：加载集 + 几何 + 显隐。
 /// 数组序 = 面板/托盘菜单的显示顺序。
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LayoutPreset {
     pub id: String,
@@ -360,6 +375,8 @@ pub struct LayoutPreset {
 
 /// 布局里单个皮肤的布置快照：位置（None = 未记录位置，应用时居中/默认）、
 /// 基础尺寸（100% 基准；应用时按当前有效 zoom 折算实际尺寸）与显隐。
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LayoutSkin {
     #[serde(default)]
