@@ -68,8 +68,8 @@ Both product identities run on one implementation: **desktop beautification / wi
 |---|---|
 | `app.js` | Main entry: startup sequence, nav rail/sidebar skeleton, routing (skin library / editor / panels) |
 | `api.js` | Tauri IPC wrapper (thin invoke layer + event listen helpers) |
-| `dom.js` | Shared DOM widgets: `esc`/`escAttr` (HTML escaping), `confirmDialog` (Esc/mask close, initial focus on Cancel, danger red vs primary blue), `bindEsc`, `closeOnMaskClick`, `bindHotkeyCapture`, `dispName` |
-| `i18n.js` | UI language zh-CN/en: flat dotted-key dictionaries (404 keys per language, strictly symmetric), `t(key, params)` placeholder substitution (**no escaping** — callers `esc()` first in HTML contexts), `initI18n` reads the backend at startup, `applyLang` persists and repaints |
+| `dom.js` | Shared DOM widgets: `esc`/`escAttr` (HTML escaping), `$`/`$$` (typed querySelector, returns HTMLElement), `confirmDialog` (Esc/mask close, initial focus on Cancel, danger red vs primary blue), `bindEsc`, `closeOnMaskClick`, `bindHotkeyCapture`, `dispName`. Opted into `// @ts-check` |
+| `i18n.js` | UI language zh-CN/en: flat dotted-key dictionaries (404 keys per language, strictly symmetric), `t(key, params)` placeholder substitution (**no escaping** — callers `esc()` first in HTML contexts; keys are typed as the zh dictionary's key union, so a typo or a missing `en` key fails compilation), `initI18n` reads the backend at startup, `applyLang` persists and repaints. Opted into `// @ts-check` |
 | `skin-list.js` | Skin library list (group folding, three badge states hidden/loaded/unloaded, previews, placeholder icons) |
 | `skin-editor.js` | Skin editor: "Window" tab + "Skin Settings" tab (24 control types rendered by `renderCustomSettings`/`bindCustomSettings`) + actions area; all real-time sync listeners converge here |
 | `layouts.js` | Layout-preset panel (save/apply/overwrite/rename/delete; overwrite has a confirm dialog) |

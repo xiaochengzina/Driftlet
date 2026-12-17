@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * i18n.js — 界面语言（zh-CN / en）
  *
@@ -879,11 +880,31 @@ const MESSAGES = {
 
 let currentLang = DEFAULT_LANG;
 
+/**
+ * 界面文案键的类型 = 中文词典的键联合。任何 `t('typo')` 在启用检查的文件里
+ * 直接编译失败——而不是把键名印到界面上等人去点。
+ * @typedef {keyof (typeof MESSAGES)['zh-CN']} MessageKey
+ */
+
+/**
+ * 中英键**缺一侧**在此报错（en 少键 → 不可赋值）。
+ * 多键（en 有、zh 无）这一方向仍由 `npm run check` 的双向键集合对比兜住——
+ * 结构赋值允许多余属性，JSDoc 里硬造 never 断言不值得，脚本已经管住了。
+ * @type {Record<MessageKey, string>}
+ */
+const EN_KEYS_MUST_COVER_ZH = MESSAGES.en;
+void EN_KEYS_MUST_COVER_ZH; // 仅为类型断言存在，不参与运行时
+
 export function getLang() {
   return currentLang;
 }
 
 // 取词：当前语言 → zh-CN 兜底 → 键名本身；params 做 {name} 占位替换
+/**
+ * @param {MessageKey} key 只接受词典里真实存在的键
+ * @param {Record<string, string | number>} [params] `{name}` 占位替换值
+ * @returns {string}
+ */
 export function t(key, params) {
   let s = MESSAGES[currentLang]?.[key] ?? MESSAGES[DEFAULT_LANG][key] ?? key;
   if (params) {

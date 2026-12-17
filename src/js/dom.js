@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * dom.js — 共享 DOM 小工具
  *
@@ -9,6 +10,27 @@
  * 可只复用小工具而不套用工厂。
  */
 import { t, getLang } from './i18n.js';
+
+/**
+ * 类型化选择器：本项目取的都是 HTML 元素，lib.dom 的 querySelector 返回 Element
+ * 会让 .onclick / .disabled / .dataset 一类属性在检查下报错（实测 122 处），
+ * 故统一走这里，避免每个调用点写断言。需要更精确的元素类型时在调用点窄化。
+ * @param {string} sel
+ * @param {ParentNode} [root]
+ * @returns {HTMLElement | null}
+ */
+export function $(sel, root = document) {
+  return /** @type {HTMLElement | null} */ (root.querySelector(sel));
+}
+
+/**
+ * @param {string} sel
+ * @param {ParentNode} [root]
+ * @returns {HTMLElement[]}
+ */
+export function $$(sel, root = document) {
+  return Array.from(root.querySelectorAll(sel)).map((el) => /** @type {HTMLElement} */ (el));
+}
 
 /** HTML 文本转义：& < > 转义，引号保留（故不能直接用于属性值，用 escAttr） */
 export function esc(str) {
@@ -171,9 +193,10 @@ export function confirmDialog({ title, bodyHtml, hint, confirmText, danger = fal
   const unbindEsc = bindEsc(close);
   closeOnMaskClick(overlay, close);
 
-  const cancelBtn = overlay.querySelector('.confirm-btn.cancel');
+  const cancelBtn = /** @type {HTMLButtonElement | null} */ ($('.confirm-btn.cancel'));
   cancelBtn.onclick = close;
-  overlay.querySelector('.confirm-btn:not(.cancel)').onclick = async () => {
+  const confirmBtn = /** @type {HTMLButtonElement | null} */ ($('.confirm-btn:not(.cancel)'));
+  confirmBtn.onclick = async () => {
     unbindEsc();
     overlay.remove();
     await onConfirm?.();

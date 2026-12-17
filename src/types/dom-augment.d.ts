@@ -6,8 +6,14 @@ interface Document {
   querySelectorAll(selectors: string): NodeListOf<HTMLElement>;
 }
 
+/** 管理器主实例挂在 window 上的最小契约（app.js 的 App 类）。 */
+interface DriftletApp {
+  rerender(): void | Promise<void>;
+  [k: string]: unknown;
+}
+
 interface Window {
-  __app?: unknown;
+  __app?: DriftletApp;
   __DESK_PP__?: unknown;
   driftlet?: unknown;
 }

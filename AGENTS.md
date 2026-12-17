@@ -6,6 +6,7 @@ Driftlet —— Windows 桌面挂件 / 桌面工具平台（Tauri v2 + WebView2 
 
 - `npm run tauri dev`：开发模式跑应用（debug 构建，含皮肤热重载 watcher）
 - `npx vite build`：前端构建（多页：index.html + log.html）
+- `npm run typecheck`：前端类型闸（`tsc --noEmit`，只查 `// @ts-check` 的 JS 与 `.ts`）
 - `cargo test --manifest-path src-tauri/Cargo.toml`：后端全量测试（改动后必跑）
 - pack-skin 重建：`cargo build --release --manifest-path tools/pack-skin/Cargo.toml`，再把 `target/release/pack-skin.exe` 复制覆盖 `tools/pack-skin.exe`
 
@@ -24,4 +25,5 @@ Driftlet —— Windows 桌面挂件 / 桌面工具平台（Tauri v2 + WebView2 
 
 - 提交信息：详细中文 conventional 风格（`feat:` / `fix:` / `refactor:` / `chore:` / `docs:`），涉及关键机制的变更把事故依据写进提交信息或 `docs/关键机制.md`（该文件是「勿回归」清单，不是可选读物）。
 - **releases 页更新说明面向仓库读者（1.2.1 起定案，单仓库后仍适用）**：不写过程性内容——内部工具链名（.agents 技能）、开发流程叙述（子代理审查/主控亲验/维护者定案/双版同步/⭑ 回归条目）、簿记数字（策略表 N/M）；技术细节以仓库代码与仓库文档（关键机制/皮肤开发指南/README）为准。开发中又拆除、未随任何发行版落地的功能不写（同版又增又删是内部过程）；本次发布周期内未发布的功能在周期内被修改/迭代也不另写说明（它本来就没发布过——只写最终落地形态）。**更新说明要精简**：写用户能感知的变化，不写实现细节清单。
-- 前端无框架：`src/js/` 原生 JS 模块；转义/弹窗等公共件在 `src/js/dom.js`，不要再复制第三份。
+- 前端无框架：`src/js/` 原生 JS 模块；转义/弹窗/DOM 取值等公共件在 `src/js/dom.js`，不要再复制第三份。取元素统一用类型化的 `$(sel, root)` / `$$(sel, root)`（返回 `HTMLElement`，免逐点断言），不要散写 `root.querySelector`。
+- 前端类型走**逐文件启用**：文件首行加 `// @ts-check` 即纳入 `npm run typecheck`（CI 有闸），未加的文件不受影响、`checkJs` 故保持 false。已启用：`i18n.js`（`t()` 键 = 中文词典键联合，拼错键与 en 缺键都编译失败）、`dom.js`。新转一个文件前先看 `npx tsc --noEmit` 是否已绿；DOM 断言优先靠 `$`/`$$`，按钮/输入框等需要专有属性时在调用点窄化（`/** @type {HTMLButtonElement} */`）。**别为凑绿乱写 cast**——错误的类型比没类型更坏。
