@@ -20,6 +20,9 @@ jobs:
       # （含文件存在）——文档漂移从人肉审查降级为构建失败
       - name: Repo hygiene checks
         run: node tools/check-repo-hygiene.mjs
+      # 内置族皮肤必须自包含：shared/ 是唯一事实源，副本漂移即失败
+      - name: Isles shared-base drift check
+        run: node examples/sync-shared.cjs --check
       - name: Frontend build
         run: npm ci && npm run build
       # 格式化门禁（rustfmt.toml 钉住 edition/style_edition，不随工具链漂移）
