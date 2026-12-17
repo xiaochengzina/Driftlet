@@ -1,12 +1,12 @@
-// @ts-check
 /**
- * skin-editor.js — 皮肤配置面板
+ * skin-editor.ts — 皮肤配置面板
  *
  * 结构：顶部为皮肤信息；schema 非空时出现「窗口 / 皮肤设置」页签。
  * 「窗口」页 = 内置配置（外观/行为/位置大小/操作）；
  * 「皮肤设置」页 = 按 skin.json settings schema 自动生成的自定义控件，
- * 每种 type 对应一个渲染/绑定分支（新增控件需同步四处：types.rs 枚举、
- * loader.rs 兜底、commands.rs 校验、pack-skin 镜像——AGENTS.md 硬性约定 2）。
+ * 每种 type 对应一个渲染/绑定分支（新增控件需同步：tools/skin-schema 的
+ * SkinSettingKind 枚举（宿主与打包端共用，AGENTS.md 硬性约定 2）、
+ * loader.rs 兜底、commands.rs 校验，改完重建 tools/pack-skin.exe）。
  * 皮肤可经 skin_set_setting 命令写回自己的设置值；本面板监听后端广播的
  * skin-setting-changed 事件，把对应控件原地刷新（见 _syncCustomControl）。
  */
@@ -23,7 +23,9 @@ const MIN_ZOOM_PCT = 50;      // MIN_ZOOM（0.5）
 const MAX_ZOOM_PCT = 200;     // MAX_ZOOM（2.0）
 const MIN_OPACITY_PCT = 10;   // MIN_OPACITY（0.1）
 import { t } from './i18n';
-import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture, pickLocalized, $, $$, $input, $button, elOf, closestEl, inputOf } from './dom';
+import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture, pickLocalized, isFormElement, $, $$, $input, $button, buttonOf, elOf, closestEl, inputOf } from './dom';
+import type { FormElement, HotkeyBinding } from './dom';
+import type { ToastType } from './toast';
 import { renderPermChipsHTML } from './perms';
 
 // 调色板缺省预设色（skin.json 未声明 options 时）
@@ -36,8 +38,8 @@ const DEFAULT_PALETTE = [
 // 任务列表内部上限 —— 刻意不向用户提示，到达后只是不再显示「添加」按钮
 const MAX_TASKS = 500;
 
-// 解析 #rrggbb / #rrggbbaa → { rgb: '#rrggbb', alpha: 0-100 }
-function parseHexColor(v) {
+/** 解析 #rrggbb / #rrggbbaa → { rgb: '#rrggbb', alpha: 0-100 } */
+function parseHexColor(v: unknown): { rgb: string; alpha: number } {
   const s = String(v || '');
   if (/^#[0-9a-fA-F]{8}$/.test(s)) {
     return { rgb: s.slice(0, 7), alpha: Math.round(parseInt(s.slice(7), 16) / 255 * 100) };
@@ -49,54 +51,63 @@ function parseHexColor(v) {
 }
 
 // 合成存储值：不透明时保持 #rrggbb（向后兼容），否则 #rrggbbaa
-function composeHexColor(rgb, alphaPct) {
+function composeHexColor(rgb: string, alphaPct: number): string {
   if (alphaPct >= 100) return rgb;
   const a = Math.max(0, Math.min(255, Math.round(alphaPct * 255 / 100)));
   return rgb + a.toString(16).padStart(2, '0');
 }
 
+/**
+ * 后端 emit 到管理器的四类变更载荷（均为 commands.rs / window/factory.rs /
+ * skin_api/mod.rs 里 json! 现拼，不是 Serialize 结构体，ts-rs 生成不到）：
+ * 位置尺寸是逻辑像素整数，value 为任意设置值。
+ */
+type SkinMoved = { skinId: string; x: number; y: number };
+type SkinResized = { skinId: string; width: number; height: number };
+type SkinSettingChanged = { skinId: string; key: string; value: unknown };
+type WindowConfigChanged = { skinId: string; key: string; value: unknown };
+
+/** data-key 落在控件上的四种形态（赋值型三种 + 容器 div） */
+type CfgCtrl = FormElement | HTMLDivElement;
+
+/** bindListControl 的注入项：任务 / 待办 / 带日期任务三种列表共用骨架 */
+type ListControlOpts<T> = {
+  onChange: (e: Event, save: () => void) => void;
+  rowToItem: (row: HTMLElement) => T;
+  keepItem: (item: T) => boolean;
+  rowEmpty: (row: HTMLElement) => boolean;
+  renderEmptyRow: () => string;
+  focusSelector: string;
+};
+
+/** 配置页下拉的合成条目形状：值还在但本机清单里已没有它（跳档 / 删机改名） */
+type GpuOpt = GpuAdapterItem | { luid: string; name: string; gpu_type: string };
+/** `gone` 只存在于配置页（后端 PrinterItem 没有）：标记「已不在本机清单」 */
+type PrinterOpt = PrinterItem & { gone?: boolean };
+
 export default class SkinEditor {
-  /** @type {HTMLElement} */
-  container;
-  /** @type {string | null} */
-  skinId = null;
-  /** @type {SkinDetail | null} */
-  detail = null;
-  /** @type {(() => void) | null} */
-  unlistenMoved = null;
-  /** @type {(() => void) | null} */
-  unlistenResized = null;
-  /** @type {(() => void) | null} */
-  unlistenSetting = null;
-  /** @type {(() => void) | null} */
-  unlistenWinCfg = null;
-  /** @type {string} */
-  activeTab;
-  /** @type {number} */
-  _gen;
-  /** @type {{ id: string, ts: number } | null} */
-  _lastLoadAt = null;
-  /** @type {string[] | null} */
-  systemFonts = null;
-  /** @type {GpuAdapterItem[] | null} */
-  gpuAdapters = null;
-  /** @type {PrinterItem[] | null} */
-  printers = null;
-  /** @type {{ unbind(): void } | null} */
-  _skinHotkeyCapture = null;
-  constructor(container) {
+  container: HTMLElement;
+  skinId: string | null = null;
+  detail: SkinDetail | null = null;
+  unlistenMoved: (() => void) | null = null;
+  unlistenResized: (() => void) | null = null;
+  unlistenSetting: (() => void) | null = null;
+  unlistenWinCfg: (() => void) | null = null;
+  activeTab = 'general';
+  /** 代际计数：并发 load 时只有最新一代允许落 UI（同 install-wizard.ts） */
+  _gen = 0;
+  /** 最近一次 load 的 (皮肤, 时刻)——事件侧据此去重（见 app.ts onLoadStateChange） */
+  _lastLoadAt: { id: string; ts: number } | null = null;
+  systemFonts: string[] | null = null;
+  gpuAdapters: GpuAdapterItem[] | null = null;
+  printers: PrinterItem[] | null = null;
+  _skinHotkeyCapture: HotkeyBinding | null = null;
+
+  constructor(container: HTMLElement) {
     this.container = container;
-    this.skinId = null;
-    this.detail = null;
-    this.unlistenMoved = null;
-    this.unlistenResized = null;
-    this.unlistenSetting = null;
-    this.unlistenWinCfg = null;
-    this.activeTab = 'general';
-    this._gen = 0; // 代际计数：并发 load 时只有最新一代允许落 UI（同 install-wizard.js）
   }
 
-  async load(skinId) {
+  async load(skinId: string): Promise<void> {
     const gen = ++this._gen;
     // 加载时间戳（2026-09 全库审查 F5）：编辑器按钮成功分支直调 load 后，
     // 后端 skin-loaded/unloaded 事件经 app.js onLoadStateChange 会再灌一次
@@ -190,9 +201,9 @@ export default class SkinEditor {
     // 不得赋给 this.unlisten*——否则会被新一代覆盖，监听器永久泄漏。
     // listen 本身失败（IPC 异常）不得让 load 整体 reject：监听器缺失仅
     // 损失实时刷新，页面照常可用
-    let unlistenMoved = null;
+    let unlistenMoved: (() => void) | null = null;
     try {
-      unlistenMoved = await listen('skin-moved', (event) => {
+      unlistenMoved = await listen<SkinMoved>('skin-moved', (event) => {
         const { skinId: movedId, x, y } = event.payload;
         if (movedId === this.skinId) {
           this._updatePositionDisplay(x, y);
@@ -205,9 +216,9 @@ export default class SkinEditor {
     }
 
     // Border-drag resize: backend persists (debounced) — refresh W/H inputs.
-    let unlistenResized = null;
+    let unlistenResized: (() => void) | null = null;
     try {
-      unlistenResized = await listen('skin-resized', (event) => {
+      unlistenResized = await listen<SkinResized>('skin-resized', (event) => {
         const { skinId: resizedId, width, height } = event.payload;
         if (resizedId === this.skinId) {
           this._updateSizeDisplay(width, height);
@@ -221,9 +232,9 @@ export default class SkinEditor {
 
     // Skin-originated setting writes (skin_set_setting): backend persists —
     // here we only refresh the affected control in the open custom page.
-    let unlistenSetting = null;
+    let unlistenSetting: (() => void) | null = null;
     try {
-      unlistenSetting = await listen('skin-setting-changed', (event) => {
+      unlistenSetting = await listen<SkinSettingChanged>('skin-setting-changed', (event) => {
         const { skinId, key, value } = event.payload;
         if (skinId !== this.skinId || !this.detail) return;
         (this.detail.settings_values = this.detail.settings_values || {})[key] = value;
@@ -239,9 +250,9 @@ export default class SkinEditor {
     // （skin_set_window_config）、面板回显同走后端单一汇聚点——打开中的编辑器
     // 实时同步，避免「实际状态 vs 面板显示」脱节。拖拽/边框缩放的位置尺寸走
     // 上面的 skin-moved/skin-resized，不经此通道。
-    let unlistenWinCfg = null;
+    let unlistenWinCfg: (() => void) | null = null;
     try {
-      unlistenWinCfg = await listen('window-config-changed', (event) => {
+      unlistenWinCfg = await listen<WindowConfigChanged>('window-config-changed', (event) => {
         const { skinId, key, value } = event.payload || {};
         if (skinId !== this.skinId || !this.detail) return;
         this._syncWindowControl(key, value);
@@ -253,7 +264,7 @@ export default class SkinEditor {
     }
   }
 
-  clear() {
+  clear(): void {
     this._gen++; // 作废进行中的 load：其 await 返回后不得再落 UI
     this.skinId = null;
     this.detail = null;
@@ -295,20 +306,20 @@ export default class SkinEditor {
   }
 
   // Update X/Y fields in the config panel without re-rendering
-  _updatePositionDisplay(x, y) {
+  _updatePositionDisplay(x: number, y: number): void {
     const elX = $input('#cfg-posx', this.container);
     const elY = $input('#cfg-posy', this.container);
     // 焦点保护：用户正在编辑该输入框时不冲掉进行中的内容
-    if (elX && document.activeElement !== elX) elX.value = x;
-    if (elY && document.activeElement !== elY) elY.value = y;
+    if (elX && document.activeElement !== elX) elX.value = String(x);
+    if (elY && document.activeElement !== elY) elY.value = String(y);
   }
 
   // Update W/H fields in the config panel without re-rendering
-  _updateSizeDisplay(width, height) {
+  _updateSizeDisplay(width: number, height: number): void {
     const elW = $input('#cfg-width', this.container);
     const elH = $input('#cfg-height', this.container);
-    if (elW && document.activeElement !== elW) elW.value = width;
-    if (elH && document.activeElement !== elH) elH.value = height;
+    if (elW && document.activeElement !== elW) elW.value = String(width);
+    if (elH && document.activeElement !== elH) elH.value = String(height);
   }
 
   // Reflect a window-property change (context menu / skin self-control
@@ -317,17 +328,18 @@ export default class SkinEditor {
   // detail.config is always updated so a later full re-render shows the fresh
   // state; controls the user is currently editing keep their local content
   // (focus protection, same idiom as _updatePositionDisplay).
-  _syncWindowControl(key, value) {
+  _syncWindowControl(key: string, value: unknown): void {
     const cfg = this.detail.config;
-    const q = (sel) => this.container.querySelector(sel);
-    const unfocused = (el) => el && document.activeElement !== el;
-    const setCheck = (sel, on) => { const el = q(sel); if (el) el.checked = !!on; };
+    const q = <T extends Element>(sel: string) => this.container.querySelector<T>(sel);
+    const unfocused = (el: Element | null): el is FormElement => !!el && isFormElement(el) && document.activeElement !== el;
+    const setCheck = (sel: string, on: unknown) => { const el = q<HTMLInputElement>(sel); if (el) el.checked = !!on; };
     switch (key) {
       case 'opacity': {
-        cfg.opacity = value;
-        const pct = Math.round(value * 100);
-        const slider = q('#cfg-opacity');
-        if (unfocused(slider)) slider.value = pct;
+        const num = Number(value);
+        cfg.opacity = num;
+        const pct = Math.round(num * 100);
+        const slider = q<HTMLInputElement>('#cfg-opacity');
+        if (unfocused(slider)) slider.value = String(pct);
         const label = q('#opacity-val');
         if (label) label.textContent = pct + '%';
         break;
@@ -342,50 +354,63 @@ export default class SkinEditor {
         break;
       }
       case 'click_through':
-        cfg.click_through = value;
+        cfg.click_through = value === true;
         setCheck('#cfg-clickthrough', value);
         break;
       case 'position_locked':
-        cfg.position_locked = value;
+        cfg.position_locked = value === true;
         setCheck('#cfg-locked', value);
         break;
       case 'resizable':
-        cfg.resizable = value;
+        cfg.resizable = value === true;
         setCheck('#cfg-resizable', value);
         break;
       case 'zoom': {
-        cfg.zoom = value;
-        const pct = Math.round(value * 100);
-        const slider = q('#cfg-zoom');
-        if (unfocused(slider)) slider.value = pct;
+        const num = Number(value);
+        cfg.zoom = num;
+        const pct = Math.round(num * 100);
+        const slider = q<HTMLInputElement>('#cfg-zoom');
+        if (unfocused(slider)) slider.value = String(pct);
         const label = q('#zoom-val');
         if (label) label.textContent = pct + '%';
         break;
       }
       case 'edge_snap': {
-        cfg.edge_snap = value;
+        const on = value === true;
+        cfg.edge_snap = on;
         setCheck('#cfg-edgesnap', value);
         // 间距输入框的可用态跟随开关（与渲染期口径一致：未加载或关 = 禁用）
-        const gap = q('#cfg-snapgap');
-        if (gap) gap.disabled = !this.detail.loaded || !value;
+        const gap = q<HTMLInputElement>('#cfg-snapgap');
+        if (gap) gap.disabled = !this.detail.loaded || !on;
         break;
       }
       case 'snap_gap': {
-        cfg.snap_gap = value;
-        const el = q('#cfg-snapgap');
-        if (unfocused(el)) el.value = value;
+        const num = Number(value);
+        cfg.snap_gap = num;
+        const el = q<HTMLInputElement>('#cfg-snapgap');
+        if (unfocused(el)) el.value = String(num);
         break;
       }
-      case 'position':
-        cfg.x = value.x;
-        cfg.y = value.y;
-        this._updatePositionDisplay(value.x, value.y);
+      // position / size 的 value 是对象，形状由 commands.rs 的 json! 写定
+      //（{x,y} / {width,height}）——这里是一次边界读取，读出的仍是数字
+      case 'position': {
+        const p = (value ?? {}) as { x?: number; y?: number };
+        const x = Number(p.x ?? 0);
+        const y = Number(p.y ?? 0);
+        cfg.x = x;
+        cfg.y = y;
+        this._updatePositionDisplay(x, y);
         break;
-      case 'size':
-        cfg.width = value.width;
-        cfg.height = value.height;
-        this._updateSizeDisplay(value.width, value.height);
+      }
+      case 'size': {
+        const sz = (value ?? {}) as { width?: number; height?: number };
+        const width = Number(sz.width ?? 0);
+        const height = Number(sz.height ?? 0);
+        cfg.width = width;
+        cfg.height = height;
+        this._updateSizeDisplay(width, height);
         break;
+      }
       default:
         break; // 未知键：detail 已是最新数据源的事实在下次整灌时生效
     }
@@ -403,12 +428,10 @@ export default class SkinEditor {
   //   detail data only (already updated by the caller) — the next panel load
   //   picks the value up.  Skipped entirely while focus sits inside the
   //   control: the user is editing there, local content wins.
-  _syncCustomControl(key, value) {
+  _syncCustomControl(key: string, value: unknown): void {
     const page = $('.config-page[data-page="custom"]', this.container);
     if (!page) return;
-    const ctrl = /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLDivElement | null} */ (
-      page.querySelector(`[data-key="${CSS.escape(key)}"]`)
-    );
+    const ctrl = page.querySelector<CfgCtrl>(`[data-key="${CSS.escape(key)}"]`);
     if (!ctrl || ctrl.contains(document.activeElement)) return;
 
     const rowsEl = $('.task-rows', ctrl);
@@ -446,21 +469,23 @@ export default class SkinEditor {
     // 赋值型：data-key 在 input/select/textarea 元素自身上
     const type = ctrl.dataset.type;
     if (type === 'boolean') {
-      /** @type {HTMLInputElement} */ (ctrl).checked = !!value;
+      if (ctrl instanceof HTMLInputElement) ctrl.checked = !!value;
     } else if (type === 'datetime') {
-      /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement} */ (ctrl).value = String(value || '').replace(' ', 'T');
+      if (isFormElement(ctrl)) ctrl.value = String(value || '').replace(' ', 'T');
     } else if (ctrl.classList.contains('cfg-custom-slider')) {
-      /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement} */ (ctrl).value = String(Number(value ?? 0));
-      const display = closestEl(ctrl, '.slider-row')?.querySelector('.slider-value');
-      if (display) display.textContent = /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement} */ (ctrl).value;
-    } else if ('value' in ctrl) {
-      ctrl.value = value ?? '';
+      if (isFormElement(ctrl)) {
+        ctrl.value = String(Number(value ?? 0));
+        const display = closestEl(ctrl, '.slider-row')?.querySelector('.slider-value');
+        if (display) display.textContent = ctrl.value;
+      }
+    } else if (isFormElement(ctrl)) {
+      ctrl.value = value == null ? '' : String(value);
     }
   }
 
   // animate 仅用于换肤/首次展示：同皮肤的数据回灌（开关、层级切换、
   // 后端事件同步）传 false 跳过入场动画，否则面板每次都闪一遍淡入
-  render(animate = false) {
+  render(animate = false): void {
     if (!this.detail) return this.clear();
 
     const d = this.detail;
@@ -692,7 +717,7 @@ export default class SkinEditor {
   // optional "group" field in skin.json: groups appear in first-seen order,
   // settings without a group form a leading untitled card (so a schema with
   // no groups at all renders exactly one plain card, as before).
-  renderCustomSettings() {
+  renderCustomSettings(): string {
     const schema = this.detail.settings_schema || [];
     const values = this.detail.settings_values || {};
     // 文案选取（与 dom.js dispName 同规则的 schema 版，对称字段
@@ -730,12 +755,12 @@ export default class SkinEditor {
   // 与「窗口」页一致——未加载时仅「操作」分区保持可交互。
   // pick = renderCustomSettings 里定义的文案选取器（界面语言优先、缺失
   // 回退另一语言——单语言皮肤无需 bilingual 声明）
-  renderSettingRow(def, values, pick) {
+  renderSettingRow(def: SkinSettingDef, values: Record<string, unknown>, pick: (en: string | null | undefined, zh: string | null | undefined) => string): string {
       const key = escAttr(def.key);
       const labelText = pick(def.label_en, def.label_zh) || def.key;
       const descText = pick(def.description_en, def.description_zh);
-      const optText = (o) => pick(o.label_en, o.label_zh) || o.value;
-      const optTitle = (o) => pick(o.label_en, o.label_zh);
+      const optText = (o: SkinSettingOption) => pick(o.label_en, o.label_zh) || String(o.value);
+      const optTitle = (o: SkinSettingOption) => pick(o.label_en, o.label_zh);
       const label = esc(labelText);
       // 描述文字：skin.json 可选 "description"，与内置配置项的 hint 同款
       const hint = descText ? `<span class="hint">${esc(descText)}</span>` : '';
@@ -870,9 +895,10 @@ export default class SkinEditor {
           // 是独立信任域）——escAttr 只防属性逃逸，防不了 `;` 追加声明
           // （任意 CSS 注入 / url() 外发请求）。非 #hex 值直接丢弃
           const SAFE_COLOR = /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?([0-9a-fA-F]{2})?$/;
-          const swatches = ((def.options || []).length
+          const swatches: SkinSettingOption[] = ((def.options || []).length
             ? def.options
-            : DEFAULT_PALETTE.map(c => ({ value: c, label: null }))
+            // 预设色没有双语文案，两个标签字段留 null（optTitle 即回空串）
+            : DEFAULT_PALETTE.map(c => ({ value: c, label_zh: null, label_en: null }))
           ).filter(o => SAFE_COLOR.test(String(o.value)));
           // 值格式 #rrggbb 或 #rrggbbaa（带透明度）
           const { rgb, alpha } = parseHexColor(String(value || '#ffffff'));
@@ -895,9 +921,11 @@ export default class SkinEditor {
           break;
         }
         case 'timerange': {
-          const range = (value && typeof value === 'object') ? value : {};
+          const range = (value && typeof value === 'object')
+            ? value as { start?: unknown; end?: unknown }
+            : {};
           // 存储 "YYYY-MM-DD HH:MM:SS" ↔ 输入框 "YYYY-MM-DDTHH:MM:SS"
-          const toInput = (s) => escAttr(String(s || '').replace(' ', 'T'));
+          const toInput = (s: unknown) => escAttr(String(s || '').replace(' ', 'T'));
           row = `<div class="form-row form-row-block">${labelCell}
             <div class="cfg-timerange" data-key="${key}">
               <input type="datetime-local" step="1" class="cfg-input cfg-tr-start" value="${toInput(range.start)}">
@@ -974,8 +1002,8 @@ export default class SkinEditor {
           // 失效项给「已失效的适配器（LUID）」明示文案，换选即消失
           const adapters = this.gpuAdapters || [];
           const current = String(value || '');
-          const typeTag = (g) => g.gpu_type === 'integrated' ? t('editor.gpuIntegrated') : t('editor.gpuDiscrete');
-          const opts = current && !adapters.some(g => g.luid === current)
+          const typeTag = (g: GpuOpt) => g.gpu_type === 'integrated' ? t('editor.gpuIntegrated') : t('editor.gpuDiscrete');
+          const opts: GpuOpt[] = current && !adapters.some(g => g.luid === current)
             ? [{ luid: current, name: t('editor.gpuStale', { luid: current }), gpu_type: '' }, ...adapters]
             : adapters;
           row = `<div class="form-row">${labelCell}
@@ -994,11 +1022,11 @@ export default class SkinEditor {
           // 成一项，防下拉跳回默认；皮肤拿它去印会得到 printer_unavailable
           const printers = this.printers || [];
           const current = String(value || '');
-          const opts = current && !printers.some(p => p.name === current)
+          const opts: PrinterOpt[] = current && !printers.some(p => p.name === current)
             ? [{ name: current, driver: '', port: '', is_default: false, offline: false, gone: true }, ...printers]
             : printers;
-          const tag = (p) => {
-            const bits = [];
+          const tag = (p: PrinterOpt) => {
+            const bits: string[] = [];
             if (p.gone) bits.push(t('editor.printerGone'));
             if (p.is_default) bits.push(t('editor.printerDefault'));
             if (p.offline) bits.push(t('editor.printerOffline'));
@@ -1022,14 +1050,14 @@ export default class SkinEditor {
       return row;
   }
 
-  renderTaskRow(text) {
+  renderTaskRow(text: string): string {
     return `<div class="task-row">
       <input type="text" class="cfg-input task-input" value="${escAttr(text)}">
       <button class="task-del" title="${t('common.delete')}">×</button>
     </div>`;
   }
 
-  renderTodoRow(text, done) {
+  renderTodoRow(text: string, done: boolean): string {
     return `<div class="task-row todo-row${done ? ' done' : ''}">
       <input type="checkbox" class="todo-check" ${done ? 'checked' : ''}>
       <input type="text" class="cfg-input task-input" value="${escAttr(text)}">
@@ -1037,7 +1065,7 @@ export default class SkinEditor {
     </div>`;
   }
 
-  renderDateTaskRow(time, text) {
+  renderDateTaskRow(time: string, text: string): string {
     // 存储 "YYYY-MM-DD HH:MM:SS" ↔ 输入框 "YYYY-MM-DDTHH:MM:SS"
     return `<div class="task-row dt-row">
       <input type="datetime-local" step="1" class="cfg-input dt-time"
@@ -1048,7 +1076,7 @@ export default class SkinEditor {
     </div>`;
   }
 
-  bindEvents() {
+  bindEvents(): void {
     // 页签
     $$('.cfg-tab', this.container).forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1077,8 +1105,8 @@ export default class SkinEditor {
     // 事件。成功就地把选中态迁到被点按钮（整页 load 会重播面板入场动画，
     // 肉眼可见的闪；点当前档位也由此变纯 no-op）；失败才整页 load 回滚
     //（防停在非法态）。成功静默：选中态迁移即是反馈
-    const bindPlacement = (id, placement) => {
-      const btn = this.container.querySelector(id);
+    const bindPlacement = (id: string, placement: string) => {
+      const btn = $button(id, this.container);
       if (!btn) return;
       btn.onclick = () => {
         API.setPlacement(this.skinId, placement)
@@ -1181,7 +1209,7 @@ export default class SkinEditor {
     // 操作按钮 — also refresh the skin list so button states stay in sync
     // 点击即禁用按钮防连点并发；成功后整页 load 重建按钮，仅失败需恢复
     $button('#btn-load', this.container)?.addEventListener('click', async (e) => {
-      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
+      const btn = buttonOf(e);
       btn.disabled = true;
       try {
         await API.loadSkin(this.skinId);
@@ -1194,7 +1222,7 @@ export default class SkinEditor {
       }
     });
     $button('#btn-unload', this.container)?.addEventListener('click', async (e) => {
-      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
+      const btn = buttonOf(e);
       btn.disabled = true;
       try {
         await API.unloadSkin(this.skinId);
@@ -1210,7 +1238,7 @@ export default class SkinEditor {
     //（= 目标隐藏态再取反——两个语义别搅混，曾在此写反成双向 no-op）。
     // 编辑器重灌走后端 skins-visibility-changed 事件路径（app.js 统一监听）
     $button('#btn-toggle-visibility', this.container)?.addEventListener('click', async (e) => {
-      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
+      const btn = buttonOf(e);
       btn.disabled = true;
       const nextHidden = !this.detail.hidden;
       try {
@@ -1229,7 +1257,7 @@ export default class SkinEditor {
     // 重灌后按钮标签与页眉「已冻结」徽标一起翻新（与显隐钮同路径，成功不手动
     // 复位按钮，避免与重灌竞态）
     $button('#btn-freeze', this.container)?.addEventListener('click', async (e) => {
-      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
+      const btn = buttonOf(e);
       btn.disabled = true;
       const next = !this.detail.frozen;
       try {
@@ -1268,7 +1296,7 @@ export default class SkinEditor {
     $button('#btn-reload', this.container)?.addEventListener('click', async (e) => {
       // 防连点（与 load/unload 按钮同款约定）；e.currentTarget 在 await
       // 之后会被置 null，必须先捕获
-      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
+      const btn = buttonOf(e);
       btn.disabled = true;
       try {
         await API.reloadSkin(this.skinId);
@@ -1283,7 +1311,7 @@ export default class SkinEditor {
     $button('#btn-capture', this.container)?.addEventListener('click', async (e) => {
       // 防连点（同款约定）：两路并发截图会交错写同一 preview.png
       //（后端另有 tmp+rename 兜底，2026-09 审查 F4）
-      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
+      const btn = buttonOf(e);
       btn.disabled = true;
       this.showToast(t('editor.capturing'), 'info');
       try {
@@ -1321,7 +1349,7 @@ export default class SkinEditor {
     // 的独立皮肤并返回其 SkinInfo；成功后刷新列表并选中副本（配置页随
     // onSelect 联动切到副本——用户接着就能调整它的独立设置）
     $button('#btn-duplicate', this.container)?.addEventListener('click', async (e) => {
-      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
+      const btn = buttonOf(e);
       btn.disabled = true;
       try {
         const copy = await API.duplicateSkin(this.skinId);
@@ -1340,7 +1368,7 @@ export default class SkinEditor {
     // 重放副本内容，设置值与窗口配置保留；成功后整页与列表重灌
     //（预览图/版本经 skin-list 的版本变化检测自动 bust 缓存）
     $button('#btn-sync-source', this.container)?.addEventListener('click', async (e) => {
-      const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
+      const btn = buttonOf(e);
       btn.disabled = true;
       try {
         const version = await API.syncSkinCopy(this.skinId);
@@ -1366,7 +1394,7 @@ export default class SkinEditor {
 
   // 重置数据：清除该皮肤的全部持久化配置（「窗口」页与「皮肤设置」页），
   // 恢复 skin.json 默认值；皮肤已加载时后端会连带重载使其立即生效。
-  confirmReset() {
+  confirmReset(): void {
     confirmDialog({
       title: t('editor.confirmResetTitle'),
       bodyHtml: t('editor.confirmResetBody', { name: `<strong>"${esc(dispName(this.detail) || this.skinId)}"</strong>` }),
@@ -1386,14 +1414,14 @@ export default class SkinEditor {
     });
   }
 
-  bindToggle(id, onChange) {
-    this.container.querySelector('#' + id)?.addEventListener('change', /** @this {HTMLInputElement} */ function () {
+  bindToggle(id: string, onChange: (checked: boolean) => void): void {
+    this.container.querySelector('#' + id)?.addEventListener('change', function (this: HTMLInputElement) {
       onChange(this.checked);
     });
   }
 
   // 保存单个自定义设置；成功静默（控件态已是反馈），失败时重新 load 回滚控件显示
-  saveCustomSetting(key, value) {
+  saveCustomSetting(key: string | undefined, value: unknown): Promise<void> {
     const skinId = this.skinId;
     return API.setSkinCustomSetting(skinId, key, value)
       .catch(err => {
@@ -1404,16 +1432,18 @@ export default class SkinEditor {
       });
   }
 
-  bindCustomSettings() {
+  bindCustomSettings(): void {
     // 简单输入类：boolean / number / text / longtext / time / date / datetime / password / select
     $$('.cfg-custom', this.container).forEach((node) => {
-      const el = /** @type {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement} */ (node);
+      if (!isFormElement(node)) return; // 自定义项的 data-key 只会落在三种表单元素上
+      const el = node;
       el.addEventListener('change', () => {
         const key = el.dataset.key;
-        let value;
+        let value: unknown;
         switch (el.dataset.type) {
           case 'boolean':
-            value = /** @type {HTMLInputElement} */ (el).checked;
+            // boolean 档渲染出来恒是 <input type=checkbox>（见 renderSettingRow）
+            value = el instanceof HTMLInputElement ? el.checked : el.value;
             break;
           case 'number':
             value = parseFloat(el.value);
@@ -1468,7 +1498,8 @@ export default class SkinEditor {
 
     // 滑动条：拖动中只更新显示，松手才保存
     $$('.cfg-custom-slider', this.container).forEach((node) => {
-      const el = /** @type {HTMLInputElement} */ (node);
+      if (!(node instanceof HTMLInputElement)) return; // 滑块渲染为 <input type=range>
+      const el = node;
       const display = closestEl(el, '.slider-row')?.querySelector('.slider-value');
       el.addEventListener('input', () => {
         if (display) display.textContent = el.value;
@@ -1498,7 +1529,7 @@ export default class SkinEditor {
         if (m) return Number(m[1]);
         return (s.split('.')[1] || '').length;
       })();
-      const sync = (n) => {
+      const sync = (n: number) => {
         valEl.textContent = String(n);
         decBtn.disabled = min !== null && n <= min;
         incBtn.disabled = max !== null && n >= max;
@@ -1551,7 +1582,7 @@ export default class SkinEditor {
       const alphaEl = $input('.cfg-alpha', pal);
       const alphaVal = $('.cfg-alpha-val', pal);
       const currentColor = () => composeHexColor(customInput.value, parseInt(alphaEl.value, 10));
-      const syncSwatches = (rgb) => {
+      const syncSwatches = (rgb: string) => {
         $$('.cfg-swatch', pal).forEach(sw =>
           sw.classList.toggle('active',
             parseHexColor(sw.dataset.value).rgb.toLowerCase() === rgb.toLowerCase()));
@@ -1603,19 +1634,19 @@ export default class SkinEditor {
 
     // 任务列表：行 = 单个文本输入
     this.bindListControl('.cfg-tasklist', {
-      onChange: (e, save) => {
+      onChange: (e: Event, save: () => void) => {
         if (elOf(e).classList.contains('task-input')) save();
       },
-      rowToItem: (r) => $input('.task-input', r).value,
-      keepItem: (v) => v.trim() !== '',
-      rowEmpty: (r) => $input('.task-input', r).value.trim() === '',
+      rowToItem: (r: HTMLElement) => $input('.task-input', r)?.value ?? '',
+      keepItem: (v: string) => v.trim() !== '',
+      rowEmpty: (r: HTMLElement) => ($input('.task-input', r)?.value ?? '').trim() === '',
       renderEmptyRow: () => this.renderTaskRow(''),
       focusSelector: '.task-input',
     });
 
     // 待办任务列表：行 = 勾选框 + 文本；勾选切换 done 态
     this.bindListControl('.cfg-todolist', {
-      onChange: (e, save) => {
+      onChange: (e: Event, save: () => void) => {
         if (elOf(e).classList.contains('todo-check')) {
           closestEl(elOf(e), '.task-row').classList.toggle('done', inputOf(e).checked);
           save();
@@ -1623,30 +1654,30 @@ export default class SkinEditor {
           save();
         }
       },
-      rowToItem: (r) => ({
+      rowToItem: (r: HTMLElement) => ({
         text: $input('.task-input', r).value,
         done: $input('.todo-check', r).checked,
       }),
-      keepItem: (it) => it.text.trim() !== '',
-      rowEmpty: (r) => $input('.task-input', r).value.trim() === '',
+      keepItem: (it: { text: string }) => it.text.trim() !== '',
+      rowEmpty: (r: HTMLElement) => ($input('.task-input', r)?.value ?? '').trim() === '',
       renderEmptyRow: () => this.renderTodoRow('', false),
       focusSelector: '.task-input',
     });
 
     // 日期任务列表：行 = 日期时间 + 任务文本
     this.bindListControl('.cfg-datetasklist', {
-      onChange: (e, save) => {
+      onChange: (e: Event, save: () => void) => {
         if (elOf(e).classList.contains('dt-time') ||
             elOf(e).classList.contains('dt-text')) save();
       },
       // 输入框 "YYYY-MM-DDTHH:MM:SS" → 存储 "YYYY-MM-DD HH:MM:SS"
-      rowToItem: (r) => ({
+      rowToItem: (r: HTMLElement) => ({
         time: ($input('.dt-time', r).value || '').replace('T', ' '),
         text: $input('.dt-text', r).value,
       }),
       // 时间与内容都空的行不落盘
-      keepItem: (it) => it.time.trim() !== '' || it.text.trim() !== '',
-      rowEmpty: (r) => !$input('.dt-time', r).value &&
+      keepItem: (it: { time: string; text: string }) => it.time.trim() !== '' || it.text.trim() !== '',
+      rowEmpty: (r: HTMLElement) => !$input('.dt-time', r)?.value &&
         $input('.dt-text', r).value.trim() === '',
       renderEmptyRow: () => this.renderDateTaskRow('', ''),
       focusSelector: '.dt-text',
@@ -1657,9 +1688,9 @@ export default class SkinEditor {
   // （事件委托，动态行也生效）。三者仅 change 目标、行序列化、空行判定、
   // 新行渲染与焦点目标不同，由 opts 注入；save 快照与 blur→change→save /
   // click 竞态防护与合并前的三个独立实现逐点一致。
-  bindListControl(selector, opts) {
+  bindListControl<T>(selector: string, opts: ListControlOpts<T>): void {
     const { onChange, rowToItem, keepItem, rowEmpty, renderEmptyRow, focusSelector } = opts;
-    this.container.querySelectorAll(selector).forEach(list => {
+    $$(selector, this.container).forEach(list => {
       const key = list.dataset.key;
       const rowsEl = $('.task-rows', list);
       const addBtn = $button('.task-add', list);
@@ -1689,20 +1720,20 @@ export default class SkinEditor {
           // 只加本地行，输入失焦（change）后才落盘
           rowsEl.insertAdjacentHTML('beforeend', renderEmptyRow());
           updateAddBtn();
-          rowsEl.lastElementChild.querySelector(focusSelector).focus();
+          rowsEl.lastElementChild?.querySelector<HTMLElement>(focusSelector)?.focus();
         }
       });
     });
   }
 
-  bindNumInput(idX, idY, onChange) {
+  bindNumInput(idX: string, idY: string, onChange: (x: number, y: number) => void): void {
     const elX = $input('#' + idX, this.container);
     const elY = $input('#' + idY, this.container);
     const handler = () => {
       // 清空失焦不得兜底成 0——用户删掉内容只是还没输完，写成 0 会把
       // 皮肤移到 (0,0)/尺寸设 0（snapgap 处理器对 NaN 是 return，此处曾漏）
-      const x = parseInt(elX?.value, 10);
-      const y = parseInt(elY?.value, 10);
+      const x = parseInt(elX?.value ?? '', 10);
+      const y = parseInt(elY?.value ?? '', 10);
       if (Number.isNaN(x) || Number.isNaN(y)) return;
       onChange(x, y);
     };
@@ -1710,7 +1741,7 @@ export default class SkinEditor {
     elY?.addEventListener('change', handler);
   }
 
-  showToast(msg, type) {
+  showToast(msg: string, type?: ToastType): void {
     showToast(msg, type);
   }
 }

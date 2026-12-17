@@ -55,12 +55,28 @@ export function selectOf(e: Event): HTMLSelectElement {
   return e.target as HTMLSelectElement;
 }
 
+/** 处理器挂在按钮上时取 currentTarget（与 inputOf/selectOf 同一约定） */
+export function buttonOf(e: Event): HTMLButtonElement {
+  return (e.currentTarget ?? e.target) as HTMLButtonElement;
+}
+
+/** 带 value 的表单控件联合——配置面板里自定义控件根节点的真实形状 */
+export type FormElement = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+/**
+ * 「这个元素有 value 吗」的运行时判定（配置项根节点也可能是 div，
+ * 见 skin-editor 的 data-key 落点），比按元素种类硬猜诚实。
+ */
+export function isFormElement(el: Element): el is FormElement {
+  return 'value' in el;
+}
+
 /**
  * 带 value/disabled 的表单元素联合——用于「处理器挂在哪种表单元素上不确定，
  * 但确定它有这两个属性」的场合，比硬猜成 HTMLInputElement 诚实。
  */
-export function formOf(e: Event): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement {
-  return e.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
+export function formOf(e: Event): FormElement | HTMLButtonElement {
+  return e.target as FormElement | HTMLButtonElement;
 }
 
 export function elOf(e: Event): HTMLElement {

@@ -1,4 +1,3 @@
-// @ts-check
 /**
  * install-wizard.ts — .dskin 双击安装的引导页
  *
