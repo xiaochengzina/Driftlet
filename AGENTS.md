@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Driftlet —— Windows 桌面挂件平台（Tauri v2 + WebView2 + 原生 JS 管理器，刻意不用前端框架）。
+Driftlet —— Windows 桌面挂件 / 桌面工具平台（Tauri v2 + WebView2 + 原生 JS 管理器，刻意不用前端框架）。皮肤有两条产品属性：桌面美化（Rainmeter 类挂件）与桌面工具（读信息、控本机、出结果），两者共用同一份 `skin.json` 规范与同一套权限模型——改功能时别把它只当装饰件，也别把它只当工具。
 
 ## 常用命令
 

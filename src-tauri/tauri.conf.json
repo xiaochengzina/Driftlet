@@ -20,8 +20,8 @@
     "targets": ["nsis"],
     "publisher": "Driftlet",
     "copyright": "Copyright © 2026 Driftlet",
-    "shortDescription": "Driftlet — Windows 桌面皮肤挂件平台",
-    "longDescription": "Driftlet 是一款 Windows 桌面皮肤管理器：以桌面小部件形式呈现网页皮肤，提供透明无边框窗口、置顶、贴桌面、边缘吸附等能力，随安装包内置屿族官方皮肤。",
+    "shortDescription": "Driftlet — Windows 桌面皮肤挂件与桌面工具平台",
+    "longDescription": "Driftlet 既做桌面美化挂件（Rainmeter 类：透明无边框、置顶或贴桌面、边缘吸附），也做常驻桌面的小工具（系统监视、媒体播控、待办倒计时、标签票据静默打印、网页内嵌面板）；两类皮肤共用同一份 skin.json 规范与同一套权限模型，安装包随附屿族官方皮肤。",
     "resources": {
       "icons/dskin.ico": "dskin.ico",
       "../examples/isles-countdown": "bundled-skins/isles-countdown",

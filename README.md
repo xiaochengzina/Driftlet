@@ -4,7 +4,9 @@
 
 [![CI](https://github.com/xiaochengzina/Driftlet/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaochengzina/Driftlet/actions/workflows/ci.yml) [![License: GPL v3](https://img.shields.io/github/license/xiaochengzina/Driftlet)](LICENSE) [![GitHub release](https://img.shields.io/github/v/release/xiaochengzina/Driftlet)](https://github.com/xiaochengzina/Driftlet/releases) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 
-一款基于 Tauri 2 + Vite / 原生 JavaScript 构建的 Windows 桌面皮肤管理器。支持将网页以桌面小部件（Widget）形式呈现，提供透明窗口、无边框窗口、窗口置顶以及固定窗口至桌面。
+一款基于 Tauri 2 + Vite / 原生 JavaScript 构建的 Windows 桌面皮肤管理器——既是桌面挂件平台，也是桌面工具平台。支持将网页以桌面小部件（Widget）形式呈现，提供透明窗口、无边框窗口、窗口置顶以及固定窗口至桌面。
+
+**Driftlet 有两条产品属性**：一是**桌面美化 / 挂件**（Rainmeter 那一类——把网页做成常驻桌面的小组件，好看就是第一目的）；二是**桌面工具**（把网页做成能干活的桌面小工具——读信息、控本机、出结果）。两者共用同一份 `skin.json` 规范、同一套 13 种权限模型、同一个渲染容器：**不是两个产品，是同一件事的两种用法。**
 
 ![桌面小组件实机截图](docs/screenshots/zh-00-desktop-widgets.jpg)
 
@@ -13,6 +15,15 @@
 | ![管理器主界面（浅色）](docs/screenshots/zh-01-manager-light.png) | ![管理器主界面（深色）](docs/screenshots/zh-02-manager-dark.png) |
 
 ---
+
+## 定位：两类用法
+
+| 用法 | 第一目的 | 仓库里的现成例子 |
+|---|---|---|
+| **桌面美化 / 挂件**（Rainmeter 类） | 好看、氛围、桌面上的一小块存在感 | 内置「屿 · Isles」族的 `isles-clock` / `isles-calendar` / `isles-weather` / `isles-countdown` / `isles-timer` |
+| **桌面工具** | 干活：读信息、控制本机、产出结果 | 内置 `isles-monitor`（系统监视）；演示皮肤 `sys-monitor`（系统监视全家桶）/ `media-hub`（音量·播控·频谱）/ `toolbox`（剪贴板·文件·注册表）/ `deepseek-balance`（联网查余额 + 预警通知）/ `power-tools`（任意路径读写·窗口控制）/ `web-view`（把任意站点页面做成桌面面板）；以及标签/票据的静默打印链路（`skin_print` + `printer` 设置控件） |
+
+分野的标准很朴素：**把这个皮肤关掉，你会不会少知道一件事、或者少做成一件事。** 会——它是工具；不会——它是装饰。两类写法完全一样（一个文件夹 + 一份 `skin.json`），区别只在于声明了哪些权限、页面里做了什么。所以一个皮肤也可以是混血：`isles-monitor` 既是有版式的桌面装饰，也是一件监视工具。
 
 ## 功能
 

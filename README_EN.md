@@ -4,7 +4,9 @@
 
 [![CI](https://github.com/xiaochengzina/Driftlet/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaochengzina/Driftlet/actions/workflows/ci.yml) [![License: GPL v3](https://img.shields.io/github/license/xiaochengzina/Driftlet)](LICENSE) [![GitHub release](https://img.shields.io/github/v/release/xiaochengzina/Driftlet)](https://github.com/xiaochengzina/Driftlet/releases) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 
-A Windows desktop skin manager built with Tauri 2 + Vite / vanilla JavaScript. It presents web pages as desktop widgets, offering transparent windows, frameless windows, always on top, and pin to desktop.
+A Windows desktop skin manager built with Tauri 2 + Vite / vanilla JavaScript — a desktop-widget platform that is equally a desktop-utility platform. It presents web pages as desktop widgets, offering transparent windows, frameless windows, always on top, and pin to desktop.
+
+**Driftlet carries two product identities**: it is a **desktop beautification / widget** tool (the Rainmeter tradition — turning a web page into a small permanent fixture on your desktop, where looking good is the whole point), and it is a **desktop utility** platform (turning a web page into a little tool that actually works — reading information, driving the machine, producing output). Both share one `skin.json` spec, one 13-permission model, and one rendering container: **not two products — two uses of the same one.**
 
 ![Desktop widgets in action](docs/screenshots/zh-00-desktop-widgets.jpg)
 
@@ -13,6 +15,15 @@ A Windows desktop skin manager built with Tauri 2 + Vite / vanilla JavaScript. I
 | ![Manager main interface (light)](docs/screenshots/en-01-manager-light.png) | ![Manager main interface (dark)](docs/screenshots/en-02-manager-dark.png) |
 
 ---
+
+## Positioning: two kinds of use
+
+| Kind | Primary goal | Ready-made examples in this repo |
+|---|---|---|
+| **Desktop beautification / widget** (the Rainmeter kind) | Looks, atmosphere, a small permanent presence on the desktop | The bundled "Isles" family: `isles-clock` / `isles-calendar` / `isles-weather` / `isles-countdown` / `isles-timer` |
+| **Desktop utility** | Getting work done: read information, drive the machine, produce output | Bundled `isles-monitor` (system monitor); the demo skins `sys-monitor` (system info suite) / `media-hub` (volume, transport, spectrum) / `toolbox` (clipboard, files, registry) / `deepseek-balance` (networked balance query + alert notifications) / `power-tools` (arbitrary-path file access, window control) / `web-view` (turn any site page into a desktop panel); plus the label/receipt silent-printing path (`skin_print` + the `printer` setting control) |
+
+The dividing line is blunt: **if you closed this skin, would you know less, or get less done?** If yes, it is a utility; if not, it is decoration. Both are written exactly the same way (one folder, one `skin.json`) — the only difference is which permissions you declare and what the page does. A skin can also be both: `isles-monitor` is a designed desktop ornament *and* a monitoring tool.
 
 ## Features
 

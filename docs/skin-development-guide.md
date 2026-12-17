@@ -26,6 +26,8 @@
 
 A skin = a standalone folder containing a small web page (HTML/CSS/JS), displayed by Driftlet as a transparent, frameless desktop window. A skin window can be always on top or pinned to the desktop layer, and supports dragging, edge snapping, whole-window zooming, a right-click menu, preview images, and custom settings.
 
+There are two roads a skin can take, written exactly the same way and differing only in purpose: **desktop beautification / widget** (the Rainmeter kind, where looking good is the whole point — layout, motion, mood first), or **desktop utility** — a web page turned into a small permanent tool: reading information (system monitors, network balances, clipboard), driving the machine (volume and media transport, notifications, silent label/receipt printing), or producing output (to-do lists, task lists, printed pages). The dividing line is blunt: **if you closed this skin, would you know less, or get less done?** Utility skins in particular should think permissions through first — declare only what you actually use, because the install wizard shows every declaration to the user one by one.
+
 ### 1.1 Minimal Structure
 
 ```
