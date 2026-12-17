@@ -8,3 +8,9 @@ target/
 __pycache__/
 
 src-tauri/vendor/*/Cargo.lock
+
+# ts-rs 的 export_to 按「各 crate 自己的 src/」解析：skin-schema 单独跑测试
+# （CI 有这一步）时会在 tools/src/js/types/gen/ 落一份镜像生成物。权威副本
+# 始终由宿主 src-tauri 的测试写到 src/js/types/gen/，这里只是副产物，别入库。
+# 只忽略 js/ 这一支，工具真放源码进 tools/src/ 仍会被跟踪。
+tools/src/js/
