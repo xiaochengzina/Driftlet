@@ -784,27 +784,20 @@ fn layout_scale_factor(window: &tauri::WebviewWindow) -> f64 {
 /// 同源的布局尺（物理客户区 ÷ 设计逻辑宽，见 layout_scale_factor）。
 /// 不再信 tao 的 scale_factor——虚拟屏改派 DPI 路径上它缓存虚报（窗口
 /// 物理尺寸=逻辑值、缓存却报 1.25），按它换算会把落盘的逻辑坐标/尺寸
-/// 写小一倍，重载后窗口错位。非 Windows 无此虚报路径，沿用 scale_factor。
+/// 写小一倍，重载后窗口错位。
 fn persistence_scale_factor(window: &tauri::WebviewWindow) -> f64 {
-    #[cfg(target_os = "windows")]
+    // 优先用建窗快照尺：layout_scale_factor 在 resize 期间分子随事件
+    // 同步变、分母是已存旧值，换算恒等旧值导致边框拖拽尺寸永不落盘
+    //（unchanged 恒真跳过保存）。快照与尺寸无关，天然稳定。
+    if let Some(s) = SCALE_SNAPSHOTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(window.label())
+        .copied()
     {
-        // 优先用建窗快照尺：layout_scale_factor 在 resize 期间分子随事件
-        // 同步变、分母是已存旧值，换算恒等旧值导致边框拖拽尺寸永不落盘
-        //（unchanged 恒真跳过保存）。快照与尺寸无关，天然稳定。
-        if let Some(s) = SCALE_SNAPSHOTS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(window.label())
-            .copied()
-        {
-            return s;
-        }
-        layout_scale_factor(window)
+        return s;
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        window.scale_factor().unwrap_or(1.0)
-    }
+    layout_scale_factor(window)
 }
 
 /// 边框拖拽尺寸落盘的换算尺快照（label → 建窗时锁定的「物理客户区 ÷
@@ -1419,7 +1412,6 @@ pub fn close_skin_window_nowait(app: &AppHandle, label: &str) -> Result<(), Stri
         // No RemoveWindowSubclass: it must run on the owner thread (this
         // usually runs on a worker) and is unnecessary anyway — comctl32
         // destroys the subclass automatically when the window is destroyed.
-        #[cfg(target_os = "windows")]
         let hwnd_dead = {
             use windows::Win32::Foundation::HWND;
             use windows::Win32::UI::WindowsAndMessaging::IsWindow;
@@ -1428,8 +1420,6 @@ pub fn close_skin_window_nowait(app: &AppHandle, label: &str) -> Result<(), Stri
                 .map(|h| !unsafe { IsWindow(Some(HWND(h.0 as *mut _))) }.as_bool())
                 .unwrap_or(true)
         };
-        #[cfg(not(target_os = "windows"))]
-        let hwnd_dead = false;
         if hwnd_dead {
             // hwnd 已死时的兜底路径（原为壁纸层皮肤随 explorer 重启被连坐
             // 销毁的场景；壁纸层已移除，该场景不复存在，此分支保留为通用
@@ -1931,8 +1921,6 @@ pub fn set_webview_visible_hint(window: &tauri::WebviewWindow, visible: bool) {
         }
     });
 }
-#[cfg(not(target_os = "windows"))]
-pub fn set_webview_visible_hint(_window: &tauri::WebviewWindow, _visible: bool) {}
 
 /// 逐皮肤冻结集合（**运行时，不持久化**——重启即全部解冻，崩溃安全）。
 /// 冻结某皮肤 = 页面内演示层冻结（FREEZE_FRAME_JS，画面定格但照常显示）；

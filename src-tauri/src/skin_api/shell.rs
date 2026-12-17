@@ -163,11 +163,6 @@ fn decode_console(bytes: &[u8]) -> String {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-fn decode_console(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).to_string()
-}
-
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;

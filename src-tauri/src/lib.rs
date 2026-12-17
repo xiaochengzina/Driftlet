@@ -724,13 +724,6 @@ fn fatal_startup_error(msg: &str) -> ! {
     std::process::exit(1);
 }
 
-#[cfg(not(target_os = "windows"))]
-fn fatal_startup_error(msg: &str) -> ! {
-    log::error!("Fatal startup error: {}", msg);
-    eprintln!("Fatal startup error: {}", msg);
-    std::process::exit(1);
-}
-
 /// 创建管理器窗口（启动建窗与销毁后唤回重建共用）。**关窗即销毁、唤回重建**：
 /// 管理器渲染进程 ~80MB 是皮肤之外最大的常驻块；「隐藏常驻秒开」的另一条路
 /// （隐藏时 TrySuspend 挂起渲染进程）已实机证伪，故选

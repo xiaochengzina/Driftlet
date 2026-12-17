@@ -39,52 +39,42 @@ pub fn start_skin_drag(window: tauri::WebviewWindow) -> Result<(), String> {
 /// loop, same recipe as tao's start_dragging (ReleaseCapture + PostMessage).
 #[tauri::command]
 pub fn start_skin_resize(window: tauri::WebviewWindow, direction: String) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
-        use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetCursorPos, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-            HTTOPRIGHT, PostMessageW, WM_NCLBUTTONDOWN,
-        };
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
+        HTTOPRIGHT, PostMessageW, WM_NCLBUTTONDOWN,
+    };
 
-        let lang = window.app_handle().state::<AppState>().lang();
-        let ht = match direction.as_str() {
-            "w" => HTLEFT,
-            "e" => HTRIGHT,
-            "n" => HTTOP,
-            "s" => HTBOTTOM,
-            "nw" => HTTOPLEFT,
-            "ne" => HTTOPRIGHT,
-            "sw" => HTBOTTOMLEFT,
-            "se" => HTBOTTOMRIGHT,
-            other => return Err(trf(&lang, Key::InvalidResizeDirection, &[other])),
-        };
+    let lang = window.app_handle().state::<AppState>().lang();
+    let ht = match direction.as_str() {
+        "w" => HTLEFT,
+        "e" => HTRIGHT,
+        "n" => HTTOP,
+        "s" => HTBOTTOM,
+        "nw" => HTTOPLEFT,
+        "ne" => HTTOPRIGHT,
+        "sw" => HTBOTTOMLEFT,
+        "se" => HTBOTTOMRIGHT,
+        other => return Err(trf(&lang, Key::InvalidResizeDirection, &[other])),
+    };
 
-        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
-        unsafe {
-            let _ = ReleaseCapture();
-            let mut pt = POINT::default();
-            GetCursorPos(&mut pt).map_err(|e| format!("GetCursorPos failed: {:?}", e))?;
-            // Screen coords packed as signed 16-bit halves.
-            let packed = ((pt.y as u16 as u32) << 16) | (pt.x as u16 as u32);
-            PostMessageW(
-                Some(HWND(hwnd.0 as *mut _)),
-                WM_NCLBUTTONDOWN,
-                WPARAM(ht as usize),
-                LPARAM(packed as isize),
-            )
-            .map_err(|e| format!("PostMessage failed: {:?}", e))?;
-        }
-        Ok(())
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    unsafe {
+        let _ = ReleaseCapture();
+        let mut pt = POINT::default();
+        GetCursorPos(&mut pt).map_err(|e| format!("GetCursorPos failed: {:?}", e))?;
+        // Screen coords packed as signed 16-bit halves.
+        let packed = ((pt.y as u16 as u32) << 16) | (pt.x as u16 as u32);
+        PostMessageW(
+            Some(HWND(hwnd.0 as *mut _)),
+            WM_NCLBUTTONDOWN,
+            WPARAM(ht as usize),
+            LPARAM(packed as isize),
+        )
+        .map_err(|e| format!("PostMessage failed: {:?}", e))?;
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let lang = window.app_handle().state::<AppState>().lang();
-        let _ = (window, direction);
-        Err(tr(&lang, Key::ResizeWindowsOnly).to_string())
-    }
+    Ok(())
 }
 
 /// Resolve a skin's on-disk directory by scanning (skin id 不一定等于文件夹名)
@@ -115,29 +105,20 @@ pub async fn capture_skin_preview(
         (skin_window, skin_dir.join("preview.png"), lang)
     };
 
-    #[cfg(target_os = "windows")]
-    {
-        // 截图内含最长 10s 的同步等待（capture.rs 的 recv_timeout）——
-        // 挪 spawn_blocking，不占 async worker
-        let preview_path2 = preview_path.clone();
-        let lang_static = crate::i18n::normalize(&lang);
-        tauri::async_runtime::spawn_blocking(move || {
-            crate::capture::capture_webview_to_png(&skin_window, &preview_path2, lang_static)
-        })
-        .await
-        .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))??;
-        log::info!(
-            "Preview captured for skin '{}' → {:?}",
-            skin_id,
-            preview_path
-        );
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (skin_window, preview_path);
-        return Err(tr(&lang, Key::PreviewWindowsOnly).to_string());
-    }
+    // 截图内含最长 10s 的同步等待（capture.rs 的 recv_timeout）——
+    // 挪 spawn_blocking，不占 async worker
+    let preview_path2 = preview_path.clone();
+    let lang_static = crate::i18n::normalize(&lang);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::capture::capture_webview_to_png(&skin_window, &preview_path2, lang_static)
+    })
+    .await
+    .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))??;
+    log::info!(
+        "Preview captured for skin '{}' → {:?}",
+        skin_id,
+        preview_path
+    );
 
     Ok(())
 }
@@ -1545,7 +1526,6 @@ pub async fn show_skin_context_menu(
     // TrackPopupMenu is modal and must run on the window's owner (main) thread.
     // 等待挪进 spawn_blocking：rx.recv() 裸阻塞会把 tokio worker 占满整个
     // 模态期间（配合上面的重入守卫，worker 池不再被本命令停放）。
-    #[cfg(target_os = "windows")]
     let choice = {
         if SKIN_MENU_OPEN.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Ok(());
@@ -1573,9 +1553,6 @@ pub async fn show_skin_context_menu(
         SKIN_MENU_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
         wait.map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))??
     };
-    #[cfg(not(target_os = "windows"))]
-    let choice = 0u32;
-
     match choice {
         factory::SKIN_MENU_OPEN_CONFIG => {
             // Surface the manager and tell it to open this skin's config page.
@@ -1699,10 +1676,7 @@ pub fn open_skin_devtools(app: AppHandle, window: tauri::WebviewWindow) -> Resul
     {
         return Ok(());
     }
-    #[cfg(target_os = "windows")]
     factory::open_devtools(&window);
-    #[cfg(not(target_os = "windows"))]
-    let _ = &window;
     Ok(())
 }
 
@@ -3045,10 +3019,7 @@ pub struct TitlebarWarnings {
 #[tauri::command]
 pub fn get_titlebar_warnings(window: tauri::WebviewWindow) -> Result<TitlebarWarnings, String> {
     require_manager(&window)?;
-    #[cfg(target_os = "windows")]
     let elevated = crate::elevation::is_elevated();
-    #[cfg(not(target_os = "windows"))]
-    let elevated = false;
     Ok(TitlebarWarnings {
         running_elevated: elevated,
         webview2_below_floor: crate::webview2::runtime_below_floor(),
@@ -3761,29 +3732,12 @@ pub fn open_skin_folder(
     open_path(&skin_path.to_string_lossy(), &lang)
 }
 
-/// Cross-platform "open in file manager" using std::process::Command
+/// "Open in file manager" via explorer (std::process::Command).
 fn open_path(path: &str, lang: &str) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(path)
-            .spawn()
-            .map_err(|e| trf(lang, Key::OpenFailed, &[&e.to_string()]))?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(path)
-            .spawn()
-            .map_err(|e| trf(lang, Key::OpenFailed, &[&e.to_string()]))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(path)
-            .spawn()
-            .map_err(|e| trf(lang, Key::OpenFailed, &[&e.to_string()]))?;
-    }
+    std::process::Command::new("explorer")
+        .arg(path)
+        .spawn()
+        .map_err(|e| trf(lang, Key::OpenFailed, &[&e.to_string()]))?;
     Ok(())
 }
 
@@ -3794,14 +3748,7 @@ fn open_path(path: &str, lang: &str) -> Result<(), String> {
 #[tauri::command]
 pub fn list_system_fonts(window: tauri::WebviewWindow) -> Result<Vec<String>, String> {
     require_manager(&window)?;
-    #[cfg(target_os = "windows")]
-    {
-        Ok(enum_system_fonts())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Ok(Vec::new())
-    }
+    Ok(enum_system_fonts())
 }
 
 // ─── GPU Adapters ───
@@ -3820,22 +3767,15 @@ pub struct GpuAdapterItem {
 #[tauri::command]
 pub fn list_gpu_adapters(window: tauri::WebviewWindow) -> Result<Vec<GpuAdapterItem>, String> {
     require_manager(&window)?;
-    #[cfg(target_os = "windows")]
-    {
-        Ok(crate::skin_api::gpu::collect()
-            .into_iter()
-            .map(|g| GpuAdapterItem {
-                name: g.name,
-                luid: g.luid,
-                gpu_type: g.gpu_type,
-                usage: g.usage,
-            })
-            .collect())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Ok(Vec::new())
-    }
+    Ok(crate::skin_api::gpu::collect()
+        .into_iter()
+        .map(|g| GpuAdapterItem {
+            name: g.name,
+            luid: g.luid,
+            gpu_type: g.gpu_type,
+            usage: g.usage,
+        })
+        .collect())
 }
 
 #[cfg(target_os = "windows")]

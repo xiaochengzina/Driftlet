@@ -54,14 +54,8 @@ pub enum Key {
     // commands.rs
     InvalidResizeDirection,
     InvalidPlacement,
-    // Only used in the non-Windows fallback arm.
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
-    ResizeWindowsOnly,
     PreviewNeedsLoadedSkin,
     SkinNotFound,
-    // Only used in the non-Windows fallback arm.
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
-    PreviewWindowsOnly,
     SkinAlreadyLoaded,
     ConfigSaveFailed,
     TaskFailed,
@@ -170,9 +164,6 @@ pub enum Key {
     RecycleBinFailed,
     ElevatedNotice,
     Webview2Outdated,
-    // Only used in the non-Windows fallback arms.
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
-    WindowsOnly,
 }
 
 /// Look up `key` in the dictionary for `lang` (unknown → zh-CN).
@@ -234,10 +225,8 @@ fn zh(key: Key) -> &'static str {
         Key::MenuUnload => "卸载皮肤",
         Key::InvalidResizeDirection => "无效的缩放方向: {}",
         Key::InvalidPlacement => "未知放置模式: {}",
-        Key::ResizeWindowsOnly => "边框缩放仅支持 Windows",
         Key::PreviewNeedsLoadedSkin => "皮肤未加载 — 请先加载皮肤再截取预览",
         Key::SkinNotFound => "皮肤 '{}' 未找到",
-        Key::PreviewWindowsOnly => "预览截取仅支持 Windows",
         Key::SkinAlreadyLoaded => "皮肤已加载",
         Key::ConfigSaveFailed => "配置保存失败: {}",
         Key::TaskFailed => "任务失败: {}",
@@ -347,7 +336,6 @@ fn zh(key: Key) -> &'static str {
         Key::Webview2Outdated => {
             "检测到当前 WebView2 运行时为 {}（低于 Driftlet 的渲染基线 {}）。\n\n默认皮肤与部分界面依赖新版 WebView2 的 CSS 能力（容器查询 / color-mix），当前运行时上渲染会严重失真。\n\n「是」= 打开微软官方一键更新页（约 1 分钟，更新后重启本应用生效）；「否」= 仍要继续（渲染可能异常，默认皮肤会自动降级为基础样式）。\n\n本机无网络时：请从有网络的机器访问微软 WebView2 下载页获取脱机安装包，拷贝到本机安装。\n\n本提醒只弹一次；运行时更新前，管理器标题栏会常驻黄色警告标识。"
         }
-        Key::WindowsOnly => "该功能仅支持 Windows",
     }
 }
 
@@ -387,10 +375,8 @@ fn en(key: Key) -> &'static str {
         Key::MenuUnload => "Unload Skin",
         Key::InvalidResizeDirection => "Invalid resize direction: {}",
         Key::InvalidPlacement => "Unknown placement mode: {}",
-        Key::ResizeWindowsOnly => "Border resize is only supported on Windows",
         Key::PreviewNeedsLoadedSkin => "Skin is not loaded — load it before capturing a preview",
         Key::SkinNotFound => "Skin '{}' not found",
-        Key::PreviewWindowsOnly => "Preview capture is only supported on Windows",
         Key::SkinAlreadyLoaded => "Skin is already loaded",
         Key::ConfigSaveFailed => "Failed to save config: {}",
         Key::TaskFailed => "Task failed: {}",
@@ -506,7 +492,6 @@ fn en(key: Key) -> &'static str {
         Key::Webview2Outdated => {
             "The WebView2 runtime on this machine is {} — below Driftlet's rendering baseline {}.\n\nThe bundled skins and parts of the UI rely on modern CSS (container queries / color-mix) and will render incorrectly on this runtime.\n\nYes = open Microsoft's one-click update page (~1 minute; relaunch afterwards); No = continue anyway (rendering may be broken — the bundled skins degrade to a basic look automatically).\n\nOffline machine? From a machine with internet access, grab the offline installer on Microsoft's WebView2 download page and copy it over.\n\nThis reminder appears only once; until the runtime is updated, a yellow warning badge stays on the manager title bar."
         }
-        Key::WindowsOnly => "This feature is only supported on Windows",
     }
 }
 

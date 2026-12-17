@@ -624,17 +624,3 @@ mod imp {
 
 #[cfg(target_os = "windows")]
 pub use imp::{Pinner, repaint_wallpaper_surfaces_once};
-
-#[cfg(not(target_os = "windows"))]
-pub struct Pinner;
-#[cfg(not(target_os = "windows"))]
-impl Pinner {
-    pub fn new(_app: tauri::AppHandle, _main_thread_id: std::thread::ThreadId) -> Self {
-        Self
-    }
-    pub fn pin(&self, _: &str, _: isize) {}
-    pub fn unpin(&self, _: &str, _: isize) {}
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn repaint_wallpaper_surfaces_once() {}

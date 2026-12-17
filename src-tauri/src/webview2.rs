@@ -71,11 +71,6 @@ pub fn runtime_below_floor() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn runtime_below_floor() -> bool {
-    false
-}
-
 /// config.json 的「地板提醒已弹过」持久标记（读不到/未写 = false）。
 /// 此时 AppState 尚未建立，直接读文件（与 elevation.rs 同一约定）。
 #[cfg(target_os = "windows")]
@@ -150,9 +145,6 @@ pub fn runtime_floor_notice() {
         );
     }
 }
-
-#[cfg(not(target_os = "windows"))]
-pub fn runtime_floor_notice() {}
 
 #[cfg(test)]
 mod tests {

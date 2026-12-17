@@ -569,11 +569,6 @@ fn is_fullscreen_now() -> bool {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-fn is_fullscreen_now() -> bool {
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -301,11 +301,6 @@ fn require_any_perm(
     ))
 }
 
-#[cfg_attr(target_os = "windows", allow(dead_code))] // only the non-Windows arms call it
-fn windows_only(app: &AppHandle) -> String {
-    tr(&app.state::<AppState>().lang(), Key::WindowsOnly).to_string()
-}
-
 fn pct(part: u64, total: u64) -> f32 {
     if total == 0 {
         0.0
@@ -362,11 +357,6 @@ fn cpu_performance_pct() -> Option<f64> {
         .into_iter()
         .map(|(_, v)| v)
         .find(|v| *v > 0.0)
-}
-
-#[cfg(not(target_os = "windows"))]
-fn cpu_performance_pct() -> Option<f64> {
-    None
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -482,11 +472,6 @@ fn commit_group() -> Option<MemoryGroup> {
     ))
 }
 
-#[cfg(not(target_os = "windows"))]
-fn commit_group() -> Option<MemoryGroup> {
-    None
-}
-
 // ─── Disks ───
 
 /// 采样器设备清单重建节流（2026-09 全库审查 A-2，勿回归）：sysinfo 的
@@ -598,11 +583,6 @@ fn sample_disk_rates() -> std::collections::HashMap<String, (u64, u64)> {
         }
     }
     out
-}
-
-#[cfg(not(target_os = "windows"))]
-fn sample_disk_rates() -> std::collections::HashMap<String, (u64, u64)> {
-    std::collections::HashMap::new()
 }
 
 #[cfg(target_os = "windows")]
@@ -799,16 +779,9 @@ pub async fn get_gpu_info(
 ) -> Result<Vec<GpuInfo>, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_SYS_INFO)?;
-    #[cfg(target_os = "windows")]
-    {
-        tauri::async_runtime::spawn_blocking(gpu::collect)
-            .await
-            .map_err(|e| e.to_string())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    tauri::async_runtime::spawn_blocking(gpu::collect)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // ─── Audio spectrum (Windows; 环回读取归 media 低危，麦克风归 mic 中危) ───
@@ -821,17 +794,9 @@ pub async fn get_audio_spectrum(
 ) -> Result<Spectrum, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_MEDIA)?;
-    #[cfg(target_os = "windows")]
-    {
-        let lang = state.lang();
-        audio::spectrum(bands.unwrap_or(32), audio::Source::Loopback)
-            .map_err(|e| trf(&lang, Key::AudioUnavailable, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = bands;
-        Err(windows_only(&app))
-    }
+    let lang = state.lang();
+    audio::spectrum(bands.unwrap_or(32), audio::Source::Loopback)
+        .map_err(|e| trf(&lang, Key::AudioUnavailable, &[&e]))
 }
 
 /// Microphone spectrum (permission: mic) — same shape as get_audio_spectrum.
@@ -844,16 +809,8 @@ pub async fn get_mic_spectrum(
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_MIC)?;
-    #[cfg(target_os = "windows")]
-    {
-        audio::spectrum(bands.unwrap_or(32), audio::Source::Mic)
-            .map_err(|e| trf(&lang, Key::AudioUnavailable, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = bands;
-        Err(windows_only(&app))
-    }
+    audio::spectrum(bands.unwrap_or(32), audio::Source::Mic)
+        .map_err(|e| trf(&lang, Key::AudioUnavailable, &[&e]))
 }
 
 // ─── Status probes: battery / idle / foreground / monitors（sys_info 低危）───
@@ -865,14 +822,7 @@ pub async fn get_battery_info(
 ) -> Result<BatteryInfo, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_SYS_INFO)?;
-    #[cfg(target_os = "windows")]
-    {
-        status::battery()
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    status::battery()
 }
 
 /// Milliseconds since the last keyboard/mouse input.
@@ -880,14 +830,7 @@ pub async fn get_battery_info(
 pub async fn get_idle_time(app: AppHandle, window: tauri::WebviewWindow) -> Result<u64, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_SYS_INFO)?;
-    #[cfg(target_os = "windows")]
-    {
-        status::idle_ms()
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    status::idle_ms()
 }
 
 /// Currently focused window; null in the rare case there is none.
@@ -898,14 +841,7 @@ pub async fn get_foreground_window_info(
 ) -> Result<Option<ForegroundWindowInfo>, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_SYS_INFO)?;
-    #[cfg(target_os = "windows")]
-    {
-        Ok(status::foreground_window())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    Ok(status::foreground_window())
 }
 
 #[tauri::command]
@@ -915,14 +851,7 @@ pub async fn get_monitors(
 ) -> Result<Vec<MonitorInfo>, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_SYS_INFO)?;
-    #[cfg(target_os = "windows")]
-    {
-        Ok(status::monitors())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    Ok(status::monitors())
 }
 
 /// 检测 Windows 系统级浅色/深色主题（HKCU\…\Themes\Personalize 的
@@ -936,24 +865,17 @@ pub async fn get_system_theme(
 ) -> Result<String, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_SYS_INFO)?;
-    #[cfg(target_os = "windows")]
-    {
-        use winreg::RegKey;
-        use winreg::enums::HKEY_CURRENT_USER;
-        let light = RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
-            .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme"))
-            .unwrap_or(1); // 读不到按浅色兜底（Windows 默认主题为浅）
-        Ok(if light == 0 {
-            "dark".to_string()
-        } else {
-            "light".to_string()
-        })
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+    let light = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme"))
+        .unwrap_or(1); // 读不到按浅色兜底（Windows 默认主题为浅）
+    Ok(if light == 0 {
+        "dark".to_string()
+    } else {
+        "light".to_string()
+    })
 }
 
 // ─── Skin-local files (no permission needed — fs.rs sandboxes every
@@ -1276,15 +1198,7 @@ pub async fn read_registry_value(
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_REGISTRY)?;
-    #[cfg(target_os = "windows")]
-    {
-        registry::read(&root, &path, &name, &lang)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (root, path, name);
-        Err(windows_only(&app))
-    }
+    registry::read(&root, &path, &name, &lang)
 }
 
 // ─── Run command (permission: shell) ───
@@ -1362,15 +1276,8 @@ pub async fn get_volume(
 ) -> Result<VolumeInfo, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_MEDIA)?;
-    #[cfg(target_os = "windows")]
-    {
-        let lang = state.lang();
-        volume::get_volume().map_err(|e| trf(&lang, Key::VolumeFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    let lang = state.lang();
+    volume::get_volume().map_err(|e| trf(&lang, Key::VolumeFailed, &[&e]))
 }
 
 #[tauri::command]
@@ -1382,15 +1289,7 @@ pub async fn set_volume(
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_MEDIA)?;
-    #[cfg(target_os = "windows")]
-    {
-        volume::set_volume(volume_pct).map_err(|e| trf(&lang, Key::VolumeFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = volume_pct;
-        Err(windows_only(&app))
-    }
+    volume::set_volume(volume_pct).map_err(|e| trf(&lang, Key::VolumeFailed, &[&e]))
 }
 
 #[tauri::command]
@@ -1402,15 +1301,7 @@ pub async fn set_mute(
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_MEDIA)?;
-    #[cfg(target_os = "windows")]
-    {
-        volume::set_mute(muted).map_err(|e| trf(&lang, Key::VolumeFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = muted;
-        Err(windows_only(&app))
-    }
+    volume::set_mute(muted).map_err(|e| trf(&lang, Key::VolumeFailed, &[&e]))
 }
 
 // ─── Media: SMTC now-playing + transport (Windows) ───
@@ -1424,19 +1315,12 @@ pub async fn get_media_info(
 ) -> Result<Option<MediaInfo>, String> {
     let state = app.state::<AppState>();
     require_perm(&state, &window, PERM_MEDIA)?;
-    #[cfg(target_os = "windows")]
-    {
-        let lang = state.lang();
-        let lang_inner = lang.clone();
-        tauri::async_runtime::spawn_blocking(media::info)
-            .await
-            .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
-            .map_err(|e| trf(&lang_inner, Key::MediaControlFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    let lang = state.lang();
+    let lang_inner = lang.clone();
+    tauri::async_runtime::spawn_blocking(media::info)
+        .await
+        .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
+        .map_err(|e| trf(&lang_inner, Key::MediaControlFailed, &[&e]))
 }
 
 #[tauri::command]
@@ -1449,27 +1333,19 @@ pub async fn media_control(
     let lang = state.lang();
     require_perm(&state, &window, PERM_MEDIA)?;
 
-    #[cfg(target_os = "windows")]
-    {
-        let act = match action.as_str() {
-            "play" => MediaAction::Play,
-            "pause" => MediaAction::Pause,
-            "play_pause" => MediaAction::PlayPause,
-            "next" => MediaAction::Next,
-            "previous" => MediaAction::Previous,
-            other => return Err(trf(&lang, Key::InvalidMediaAction, &[other])),
-        };
-        let lang_inner = lang.clone();
-        tauri::async_runtime::spawn_blocking(move || media::control(act))
-            .await
-            .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
-            .map_err(|e| trf(&lang_inner, Key::MediaControlFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = action;
-        Err(windows_only(&app))
-    }
+    let act = match action.as_str() {
+        "play" => MediaAction::Play,
+        "pause" => MediaAction::Pause,
+        "play_pause" => MediaAction::PlayPause,
+        "next" => MediaAction::Next,
+        "previous" => MediaAction::Previous,
+        other => return Err(trf(&lang, Key::InvalidMediaAction, &[other])),
+    };
+    let lang_inner = lang.clone();
+    tauri::async_runtime::spawn_blocking(move || media::control(act))
+        .await
+        .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
+        .map_err(|e| trf(&lang_inner, Key::MediaControlFailed, &[&e]))
 }
 
 /// 拖动进度条寻址（绝对秒数）。源不支持寻址时返回 false（不是错误）。
@@ -1483,19 +1359,11 @@ pub async fn media_seek(
     let lang = state.lang();
     require_perm(&state, &window, PERM_MEDIA)?;
 
-    #[cfg(target_os = "windows")]
-    {
-        let lang_inner = lang.clone();
-        tauri::async_runtime::spawn_blocking(move || media::seek(position_secs))
-            .await
-            .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
-            .map_err(|e| trf(&lang_inner, Key::MediaControlFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = position_secs;
-        Err(windows_only(&app))
-    }
+    let lang_inner = lang.clone();
+    tauri::async_runtime::spawn_blocking(move || media::seek(position_secs))
+        .await
+        .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
+        .map_err(|e| trf(&lang_inner, Key::MediaControlFailed, &[&e]))
 }
 
 // ─── Clipboard (permission: clipboard) ───
@@ -1605,24 +1473,6 @@ pub(crate) fn open_target_impl(target: &str, lang: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn open_target_impl(target: &str, lang: &str) -> Result<(), String> {
-    std::process::Command::new("open")
-        .arg(target)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| trf(lang, Key::OpenFailed, &[&e.to_string()]))
-}
-
-#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-pub(crate) fn open_target_impl(target: &str, lang: &str) -> Result<(), String> {
-    std::process::Command::new("xdg-open")
-        .arg(target)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| trf(lang, Key::OpenFailed, &[&e.to_string()]))
-}
-
 // ─── Toast notification (permission: notify —— 低危，Windows) ───
 
 /// Startup identity setup for toasts: make sure the AUMID shortcut exists
@@ -1651,23 +1501,15 @@ pub async fn show_notification(
     if !skin_rate_ok("notify", &skin_id, 5) {
         return Err("notification rate limit exceeded (5 per second per skin)".into());
     }
-    #[cfg(target_os = "windows")]
-    {
-        // COM + 写盘 IO 不堵 async worker（同步版曾在主线程 IPC 上下文
-        // 跑，同样问题域）
-        let outer_lang = lang.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            notify::show(&title, body.as_deref().unwrap_or(""))
-        })
-        .await
-        .map_err(|e| trf(&outer_lang, Key::TaskFailed, &[&e.to_string()]))?
-        .map_err(|e| trf(&outer_lang, Key::NotificationFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (title, body);
-        Err(windows_only(&app))
-    }
+    // COM + 写盘 IO 不堵 async worker（同步版曾在主线程 IPC 上下文
+    // 跑，同样问题域）
+    let outer_lang = lang.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        notify::show(&title, body.as_deref().unwrap_or(""))
+    })
+    .await
+    .map_err(|e| trf(&outer_lang, Key::TaskFailed, &[&e.to_string()]))?
+    .map_err(|e| trf(&outer_lang, Key::NotificationFailed, &[&e]))
 }
 
 // ─── 电源与回收站（permission: system，Windows）───
@@ -1683,18 +1525,11 @@ pub async fn lock_workstation(app: AppHandle, window: tauri::WebviewWindow) -> R
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_SYSTEM)?;
-    #[cfg(target_os = "windows")]
-    {
-        let lang_inner = lang.clone();
-        tauri::async_runtime::spawn_blocking(power::lock)
-            .await
-            .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
-            .map_err(|e| trf(&lang_inner, Key::PowerControlFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    let lang_inner = lang.clone();
+    tauri::async_runtime::spawn_blocking(power::lock)
+        .await
+        .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
+        .map_err(|e| trf(&lang_inner, Key::PowerControlFailed, &[&e]))
 }
 
 /// 熄灭显示器（任意输入即唤醒，不是睡眠）。
@@ -1703,18 +1538,11 @@ pub async fn monitor_off(app: AppHandle, window: tauri::WebviewWindow) -> Result
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_SYSTEM)?;
-    #[cfg(target_os = "windows")]
-    {
-        let lang_inner = lang.clone();
-        tauri::async_runtime::spawn_blocking(power::monitor_off)
-            .await
-            .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
-            .map_err(|e| trf(&lang_inner, Key::PowerControlFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    let lang_inner = lang.clone();
+    tauri::async_runtime::spawn_blocking(power::monitor_off)
+        .await
+        .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
+        .map_err(|e| trf(&lang_inner, Key::PowerControlFailed, &[&e]))
 }
 
 /// 进入睡眠（不强制、不休眠；系统策略禁用睡眠时报错）。
@@ -1723,18 +1551,11 @@ pub async fn sleep(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), S
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_SYSTEM)?;
-    #[cfg(target_os = "windows")]
-    {
-        let lang_inner = lang.clone();
-        tauri::async_runtime::spawn_blocking(power::sleep)
-            .await
-            .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
-            .map_err(|e| trf(&lang_inner, Key::PowerControlFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    let lang_inner = lang.clone();
+    tauri::async_runtime::spawn_blocking(power::sleep)
+        .await
+        .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
+        .map_err(|e| trf(&lang_inner, Key::PowerControlFailed, &[&e]))
 }
 
 /// 关机 / 重启 / 注销（不带 force——有未保存数据的应用可以阻止，用户会
@@ -1748,25 +1569,17 @@ pub async fn power_control(
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_SYSTEM)?;
-    #[cfg(target_os = "windows")]
-    {
-        let act = match action.as_str() {
-            "shutdown" => power::PowerAction::Shutdown,
-            "restart" => power::PowerAction::Restart,
-            "logoff" => power::PowerAction::Logoff,
-            other => return Err(trf(&lang, Key::InvalidPowerAction, &[other])),
-        };
-        let lang_inner = lang.clone();
-        tauri::async_runtime::spawn_blocking(move || power::power(act))
-            .await
-            .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
-            .map_err(|e| trf(&lang_inner, Key::PowerControlFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = action;
-        Err(windows_only(&app))
-    }
+    let act = match action.as_str() {
+        "shutdown" => power::PowerAction::Shutdown,
+        "restart" => power::PowerAction::Restart,
+        "logoff" => power::PowerAction::Logoff,
+        other => return Err(trf(&lang, Key::InvalidPowerAction, &[other])),
+    };
+    let lang_inner = lang.clone();
+    tauri::async_runtime::spawn_blocking(move || power::power(act))
+        .await
+        .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
+        .map_err(|e| trf(&lang_inner, Key::PowerControlFailed, &[&e]))
 }
 
 /// 清空回收站（带系统确认框与音效——破坏性操作的最终确认权留给用户；
@@ -1776,18 +1589,11 @@ pub async fn empty_recycle_bin(app: AppHandle, window: tauri::WebviewWindow) -> 
     let state = app.state::<AppState>();
     let lang = state.lang();
     require_perm(&state, &window, PERM_SYSTEM)?;
-    #[cfg(target_os = "windows")]
-    {
-        let lang_inner = lang.clone();
-        tauri::async_runtime::spawn_blocking(power::empty_recycle_bin)
-            .await
-            .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
-            .map_err(|e| trf(&lang_inner, Key::RecycleBinFailed, &[&e]))
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err(windows_only(&app))
-    }
+    let lang_inner = lang.clone();
+    tauri::async_runtime::spawn_blocking(power::empty_recycle_bin)
+        .await
+        .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))?
+        .map_err(|e| trf(&lang_inner, Key::RecycleBinFailed, &[&e]))
 }
 
 // ─── 任意路径文件读写（permission: file_system —— 高危）───
@@ -1899,14 +1705,10 @@ fn path_starts_with_ci(p: &std::path::Path, prefix: &std::path::Path) -> bool {
     let mut got = p.components();
     prefix.components().all(|want| {
         got.next().is_some_and(|g| {
-            if cfg!(target_os = "windows") {
-                g.as_os_str()
-                    .to_str()
-                    .zip(want.as_os_str().to_str())
-                    .is_some_and(|(g, w)| g.eq_ignore_ascii_case(w))
-            } else {
-                g == want
-            }
+            g.as_os_str()
+                .to_str()
+                .zip(want.as_os_str().to_str())
+                .is_some_and(|(g, w)| g.eq_ignore_ascii_case(w))
         })
     })
 }

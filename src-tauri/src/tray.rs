@@ -43,12 +43,6 @@ fn tray_icon_bytes() -> &'static [u8] {
     TRAY_ICON_SIZES[idx].1
 }
 
-/// Other platforms show the icon at one size; hand them the 32 px artwork.
-#[cfg(not(target_os = "windows"))]
-fn tray_icon_bytes() -> &'static [u8] {
-    include_bytes!("../icons/tray-32.png")
-}
-
 /// Fixed tray id so set_language can find the icon and rebuild its menu.
 const TRAY_ID: &str = "main-tray";
 

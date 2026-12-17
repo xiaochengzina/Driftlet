@@ -30,23 +30,11 @@ pub(crate) fn current_theme(state: &crate::AppState) -> String {
     }
 }
 
-/// 本地小时（0–23）：Windows 走 GetLocalTime；非 Windows 仅作编译占位
-///（按 UTC 折算，本应用只发布 Windows 版）
+/// 本地小时（0–23）：Windows 走 GetLocalTime
 fn local_hour() -> u32 {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::System::SystemInformation::GetLocalTime;
-        let st = unsafe { GetLocalTime() };
-        st.wHour as u32
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        ((secs / 3600) % 24) as u32
-    }
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    let st = unsafe { GetLocalTime() };
+    st.wHour as u32
 }
 
 /// Load app config from disk. Returns default on missing/corrupt file.
