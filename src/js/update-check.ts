@@ -1,6 +1,5 @@
-// @ts-check
 /**
- * update-check.js — 启动更新检测与更新弹窗
+ * update-check.ts — 启动更新检测与更新弹窗
  *
  * 开关存 config.update_check（默认开）。启动时后台查 GitHub 最新 release，
  * 发现新版本立即亮出管理器窗口（平时隐藏启动在托盘）并弹提示，安装包
@@ -21,7 +20,18 @@ import API from './api';
 import { t } from './i18n';
 import { esc, bindEsc, closeOnMaskClick, $, $button, $input } from './dom';
 
-export async function initUpdateCheck() {
+/**
+ * 下载进度事件载荷：后端 commands.rs 用 json! 现拼（非 Serialize 结构体，
+ * ts-rs 生成不到），字段对齐 update.rs 的 SourceProgress / ProgressStage。
+ * `stage` 与 `sources` 在事件里恒有，但前端对空载荷做了兜底，故收成 Partial。
+ */
+type ProgressSource = { index: number; downloaded: number; total: number };
+type ProgressPayload = {
+  stage: 'connecting' | 'downloading' | 'verifying' | 'done';
+  sources: ProgressSource[];
+};
+
+export async function initUpdateCheck(): Promise<void> {
   try {
     const config = await API.getAppConfig();
     if (config.update_check === false) return;
@@ -48,7 +58,7 @@ export async function initUpdateCheck() {
  * true（调用方自行决定关不关闭自家面板）；无更新返回 false；网络失败
  * reject 由调用方提示（不像启动检测那样静默）
  */
-export async function checkUpdatesManual() {
+export async function checkUpdatesManual(): Promise<boolean> {
   const result = await API.checkUpdate();
   if (result?.has_update) {
     showUpdateDialog(result);
@@ -57,10 +67,13 @@ export async function checkUpdatesManual() {
   return false;
 }
 
-function showUpdateDialog(result) {
+/** 弹窗主钮三态：见 mode.current */
+type UpdateMode = 'ready' | 'downloading' | 'manual';
+
+function showUpdateDialog(result: UpdateCheckResult): void {
   // ready = 安装包已就位且通过核对；downloading = 后台下载中；
   // manual = 无安装包资产或全部下载源失败（主钮 = 前往下载页）
-  const mode = {
+  const mode: { current: UpdateMode } = {
     current: result.installer_ready ? 'ready' : result.installer_url ? 'downloading' : 'manual',
   };
 
@@ -101,17 +114,17 @@ function showUpdateDialog(result) {
   }
   render();
 
-  let unlistenProgress = null;
+  let unlistenProgress: (() => void) | null = null;
 
-  function progressRatio(s) {
+  function progressRatio(s: ProgressSource): number {
     return s.total > 0 ? s.downloaded / s.total : 0;
   }
 
-  async function trackProgress() {
+  async function trackProgress(): Promise<void> {
     try {
-      unlistenProgress = await listen('update-download-progress', (event) => {
+      unlistenProgress = await listen<ProgressPayload>('update-download-progress', (event) => {
         if (!overlay.isConnected) return;
-        const { stage, sources } = event.payload || {};
+        const { stage, sources }: Partial<ProgressPayload> = event.payload || {};
         if (stage === 'verifying') {
           progressText.textContent = t('update.verifying');
           return;
@@ -141,7 +154,7 @@ function showUpdateDialog(result) {
     }
   }
 
-  async function startDownload() {
+  async function startDownload(): Promise<void> {
     await trackProgress();
     try {
       await API.downloadUpdate(result.installer_url, result.latest_version, result.installer_sha256 ?? null);
@@ -166,7 +179,7 @@ function showUpdateDialog(result) {
   }
   if (mode.current === 'downloading') startDownload();
 
-  function close() {
+  function close(): void {
     unbindEsc();
     if (unlistenProgress) {
       unlistenProgress();
@@ -175,7 +188,7 @@ function showUpdateDialog(result) {
     overlay.remove();
   }
   // 取消：勾选「不再提示」时同时关闭更新检测，并补告知弹窗
-  async function cancel() {
+  async function cancel(): Promise<void> {
     const stop = dontRemind.checked;
     close();
     if (!stop) return;
@@ -185,7 +198,7 @@ function showUpdateDialog(result) {
     } catch (err) {
       // 关闭失败时弹错误而非「已关闭」告知（沉默失败还报成功最误导）
       console.error('setUpdateCheck failed:', err);
-      const { default: showToast } = await import('./toast.js');
+      const { default: showToast } = await import('./toast');
       showToast(t('common.setFailed') + String(err), 'error');
     }
   }
@@ -215,7 +228,7 @@ function showUpdateDialog(result) {
 }
 
 /** 「更新检测已关闭」告知弹窗（勾选不再提示后取消时弹出） */
-function showDisabledNotice() {
+function showDisabledNotice(): void {
   const overlay = document.createElement('div');
   overlay.className = 'confirm-overlay';
   overlay.innerHTML = `
@@ -230,7 +243,7 @@ function showDisabledNotice() {
   document.body.appendChild(overlay);
 
   const okBtn = $button('.confirm-btn.primary', overlay);
-  function close() {
+  function close(): void {
     unbindEsc();
     overlay.remove();
   }
