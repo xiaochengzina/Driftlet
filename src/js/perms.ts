@@ -1,6 +1,5 @@
-// @ts-check
 /**
- * perms.js — 权限声明渲染（单一口源）
+ * perms.ts — 权限声明渲染（单一口源）
  *
  * 安装引导页（install-wizard.js，确认页逐条展示）与配置页权限分区
  * （skin-editor.js，装完后随时可查）共用同一份权限标记与分级口径——
@@ -16,9 +15,15 @@
  * skin.json 声明顺序，两个渲染入口一致。
  */
 import { t } from './i18n';
+import type { MessageKey } from './i18n';
 import { esc } from './dom';
 
-const KNOWN = {
+/** 风险三档（徽标文案与样式类同源） */
+type PermRisk = 'high' | 'medium' | 'low';
+
+type PermMeta = { labelKey: MessageKey; descKey: MessageKey; risk: PermRisk };
+
+const KNOWN: Record<string, PermMeta> = {
   registry: { labelKey: 'wizard.permRegistry', descKey: 'wizard.permRegistryDesc', risk: 'medium' },
   shell: { labelKey: 'wizard.permShell', descKey: 'wizard.permShellDesc', risk: 'high' },
   system: { labelKey: 'wizard.permSystem', descKey: 'wizard.permSystemDesc', risk: 'high' },
@@ -40,24 +45,26 @@ const infoIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" st
 
 // 风险排序：高危（红）最前、中危（黄）次之、低危（蓝）靠后、未知名最后；
 // 同档保持 skin.json 声明顺序（sort 稳定）。引导页与页眉胶囊共用同一顺序
-const RISK_ORDER = { high: 0, medium: 1, low: 2 };
+const RISK_ORDER: Record<PermRisk, number> = { high: 0, medium: 1, low: 2 };
 
-function riskRank(p) {
+function riskRank(p: string): number {
   const known = Object.hasOwn(KNOWN, p) ? KNOWN[p] : null;
-  return RISK_ORDER[known?.risk] ?? 3;
+  return known ? RISK_ORDER[known.risk] : 3;
 }
 
-function sortByRisk(list) {
+function sortByRisk(list: string[]): string[] {
   return [...list].sort((a, b) => riskRank(a) - riskRank(b));
 }
 
 /**
  * 渲染权限声明列表 HTML（wizard-perm* 系列类名，样式在 style.css）。
- * @param permissions skin.json 的 permissions 数组
- * @param withTitle 引导页传 true（居中小标题「权限声明」）；
- *                  配置页分区自带 h3，传 false
+ * `permissions` = skin.json 的 permissions 数组；`withTitle` 引导页传 true
+ * （居中小标题「权限声明」），配置页分区自带 h3，传 false。
  */
-export function renderPermsHTML(permissions, { withTitle = false } = {}) {
+export function renderPermsHTML(
+  permissions: string[] | null | undefined,
+  { withTitle = false }: { withTitle?: boolean } = {},
+): string {
   const list = sortByRisk((Array.isArray(permissions) ? permissions : []).filter(p => p !== 'files'));
   const title = withTitle ? `<div class="wizard-perms-title">${t('wizard.permissions')}</div>` : '';
   if (list.length === 0) {
@@ -91,7 +98,7 @@ export function renderPermsHTML(permissions, { withTitle = false } = {}) {
  * 未声明权限时给中性说明行（实机评审：「未声明」也是用户要知道的状态，
  * 静默反而像漏渲染——曾短暂改为不渲染，评审否决回退）
  */
-export function renderPermChipsHTML(permissions) {
+export function renderPermChipsHTML(permissions: string[] | null | undefined): string {
   const list = sortByRisk((Array.isArray(permissions) ? permissions : []).filter(p => p !== 'files'));
   if (list.length === 0) {
     return `<div class="perm-chips"><span class="perm-chips-none">${t('wizard.permNone')}</span></div>`;
