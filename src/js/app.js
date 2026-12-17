@@ -31,6 +31,28 @@ function setHoverEnabled(on) {
 }
 
 class App {
+  /** @type {SkinList | null} */
+  skinList = null;
+  /** @type {SkinEditor | null} */
+  skinEditor = null;
+  /** @type {Map<string, number>} */
+  _loadStateTimers;
+  /** @type {boolean} */
+  searchOpen;
+  /** @type {string[]} */
+  _installQueue;
+  /** @type {InstallWizard | null} */
+  wizard = null;
+  /** @type {LayoutPanel | null} */
+  layoutPanel = null;
+  /** @type {AboutPanel | null} */
+  about = null;
+  /** @type {FocusPanel | null} */
+  focusPanel = null;
+  /** @type {string | null} */
+  appVersion = null;
+  /** @type {(() => void) | null} */
+  _openSearch = null;
   constructor() {
     this.skinList = null;
     this.skinEditor = null;

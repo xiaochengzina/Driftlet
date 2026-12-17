@@ -56,6 +56,34 @@ function composeHexColor(rgb, alphaPct) {
 }
 
 export default class SkinEditor {
+  /** @type {HTMLElement} */
+  container;
+  /** @type {string | null} */
+  skinId = null;
+  /** @type {SkinDetail | null} */
+  detail = null;
+  /** @type {(() => void) | null} */
+  unlistenMoved = null;
+  /** @type {(() => void) | null} */
+  unlistenResized = null;
+  /** @type {(() => void) | null} */
+  unlistenSetting = null;
+  /** @type {(() => void) | null} */
+  unlistenWinCfg = null;
+  /** @type {string} */
+  activeTab;
+  /** @type {number} */
+  _gen;
+  /** @type {{ id: string, ts: number } | null} */
+  _lastLoadAt = null;
+  /** @type {string[] | null} */
+  systemFonts = null;
+  /** @type {GpuAdapterItem[] | null} */
+  gpuAdapters = null;
+  /** @type {PrinterItem[] | null} */
+  printers = null;
+  /** @type {{ unbind(): void } | null} */
+  _skinHotkeyCapture = null;
   constructor(container) {
     this.container = container;
     this.skinId = null;
@@ -1668,8 +1696,8 @@ export default class SkinEditor {
   }
 
   bindNumInput(idX, idY, onChange) {
-    const elX = this.container.querySelector('#' + idX);
-    const elY = this.container.querySelector('#' + idY);
+    const elX = $input('#' + idX, this.container);
+    const elY = $input('#' + idY, this.container);
     const handler = () => {
       // 清空失焦不得兜底成 0——用户删掉内容只是还没输完，写成 0 会把
       // 皮肤移到 (0,0)/尺寸设 0（snapgap 处理器对 NaN 是 return，此处曾漏）

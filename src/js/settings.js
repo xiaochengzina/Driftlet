@@ -22,6 +22,22 @@ export function refreshOpenSettings() {
 }
 
 export default class Settings {
+  /** @type {boolean} */
+  autostart;
+  /** @type {string} */
+  theme;
+  /** @type {boolean} */
+  hotReload;
+  /** @type {boolean} */
+  updateCheck;
+  /** @type {boolean} */
+  titlebarWarnings;
+  /** @type {boolean} */
+  pauseRenderingHidden;
+  /** @type {boolean} */
+  shareRendererProcess;
+  /** @type {string} */
+  activeTab;
   constructor() {
     this.autostart = false;
     this.theme = 'auto';

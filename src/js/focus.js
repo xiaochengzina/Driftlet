@@ -13,6 +13,18 @@ import { t } from './i18n';
 import { esc, escAttr, dispName, skinStatus, bindEsc, closeOnMaskClick, bindHotkeyCapture, $, $$, $button, $input } from './dom';
 
 export default class FocusPanel {
+  /** @type {HTMLElement | null} */
+  overlay = null;
+  /** @type {(() => void) | null} */
+  _unbindEsc = null;
+  /** @type {FocusModeInfo | null} */
+  state = null;
+  /** @type {SkinInfo[]} */
+  skins;
+  /** @type {string} */
+  hotkey;
+  /** @type {{ unbind(): void } | null} */
+  _hotkeyListener = null;
   constructor() {
     this.overlay = null;
     this._unbindEsc = null;

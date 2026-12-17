@@ -195,6 +195,10 @@ export function closeOnMaskClick(overlay, close) {
  * capture 监听残留劫持键盘。
  * 注意：录制期间按下已注册热键仍会真实触发一次显隐切换（全局热键
  * 无法局部屏蔽，已知小怪癖）。
+ * @param {HTMLButtonElement} btn
+ * @param {{ recordingText: string, onSave: (combo: string) => void | Promise<void> }} opts
+ * @returns {{ unbind(): void }} 宿主销毁/重绘/防叠开前必须调用（原为注释约定，
+ *   现补类型——曾有调用方把它当 `() => void` 用，类型闸直接把这种误用拦住）
  */
 export function bindHotkeyCapture(btn, { recordingText, onSave }) {
   let listener = null;

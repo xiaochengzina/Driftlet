@@ -8,6 +8,32 @@ import { t } from './i18n';
 import { esc, escAttr, dispName, skinStatus, confirmDialog, bindEsc, closeOnMaskClick, $, $$, $button, $input, closestEl, elOf } from './dom';
 
 export default class SkinList {
+  /** @type {HTMLElement} */
+  container;
+  /** @type {((id: string) => void) | undefined} */
+  onSelect = undefined;
+  /** @type {SkinInfo[]} */
+  skins;
+  /** @type {string | null} */
+  selectedId = null;
+  /** @type {string} */
+  query;
+  /** @type {Map<string, number>} */
+  previewVersions;
+  /** @type {Map<string, string>} */
+  _lastVersions;
+  /** @type {SkinGroup[]} */
+  groups;
+  /** @type {Record<string, string>} */
+  groupMap;
+  /** @type {HTMLElement | null} */
+  _groupMenuEl = null;
+  /** @type {HTMLElement | null} */
+  _groupEditorEl = null;
+  /** @type {number} */
+  _refreshGen;
+  /** @type {(() => void) | null} */
+  _groupEditorUnbind = null;
   /**
    * @param {HTMLElement} container
    * @param {{ onSelect?: (id: string) => void }} [opts] 点卡片选中时的回调（app.js 用于同步徽标）

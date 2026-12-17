@@ -29,6 +29,18 @@ const ICON_CHECK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" 
 const ICON_X = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
 export default class LayoutPanel {
+  /** @type {(() => void) | undefined} */
+  onApplied = undefined;
+  /** @type {HTMLElement | null} */
+  overlay = null;
+  /** @type {LayoutPreset[]} */
+  layouts;
+  /** @type {(() => void) | null} */
+  _unbindEsc = null;
+  /** @type {string | null} */
+  _renamingId = null;
+  /** @type {boolean} */
+  _noAnim;
   /**
    * @param {{ onApplied?: () => void }} [opts] 应用方案成功后回调（app.js 刷新列表与徽标）
    */

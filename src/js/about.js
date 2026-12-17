@@ -16,6 +16,12 @@ import { esc, bindEsc, closeOnMaskClick, $, $button } from './dom';
 import { checkUpdatesManual } from './update-check';
 
 export default class AboutPanel {
+  /** @type {HTMLElement | null} */
+  overlay = null;
+  /** @type {(() => void) | null} */
+  _unbindEsc = null;
+  /** @type {string | null} */
+  _version = null;
   constructor() {
     this.overlay = null;
     this._unbindEsc = null;

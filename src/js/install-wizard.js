@@ -12,6 +12,16 @@ import { esc, dispName, dispDesc, $, $button } from './dom';
 import { renderPermsHTML } from './perms';
 
 export default class InstallWizard {
+  /** @type {(result: { skinId: string | null }) => void} */
+  onClose = () => {};
+  /** @type {HTMLElement | null} */
+  overlay = null;
+  /** @type {string | null} */
+  installedSkinId = null;
+  /** @type {boolean} */
+  busy;
+  /** @type {number} */
+  _gen;
   /**
    * @param {{ onClose?: (result: { skinId: string } | null) => void }} [callbacks]
    *   onClose 在引导页销毁时调用；安装成功过则带上 skinId，否则为 null。
