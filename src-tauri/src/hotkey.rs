@@ -43,8 +43,8 @@ fn set_registered_combo(combo: Option<String>) {
     *REGISTERED_COMBO.lock().unwrap_or_else(|e| e.into_inner()) = combo;
 }
 
-// 全局热键动作 = 专注模式开关（focus.rs；原「显隐全部皮肤」已升级——
-// 见 docs/proposals/专注模式方案-2026-09.md §3）。皮肤显隐子菜单与
+// 全局热键动作 = 专注模式开关（focus.rs；原「显隐全部皮肤」已升级为它的动作
+// 档之一）。皮肤显隐子菜单与
 // 皮肤专属热键仍走逐窗 toggle_one_skin 不动。
 
 /// Keep the tray "all skins hidden" check item in sync with reality.

@@ -108,8 +108,8 @@ pub fn fetch_latest_release(config_dir: &Path) -> Result<UpdateCheckResult, Stri
 }
 
 /// 从 release 说明解析安装包官方 SHA-256（64 位十六进制，大小写皆可）。
-/// 发布流程要求 notes 里写 `SHA256: <hex>` 一行（见 docs/公开发布流程.md，
-/// 仅开发仓库留存）：
+/// 发布流程要求 notes 里写 `SHA256: <hex>` 一行（发布动作本身的流程见
+/// `docs/架构与机制总览.md` §13）：
 /// 只认**含 sha256 字样行**里的「恰好 64 位、左右均被非十六进制字符夹住」
 /// 的十六进制串——自动生成的 release 说明里有 40 位 commit SHA，绝不能被
 /// 误当安装包哈希；64 位全数字串在真实 SHA-256 中概率 ~3e-13，再要求至少

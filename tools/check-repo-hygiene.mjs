@@ -6,8 +6,7 @@
  *   1. 版本号四处一致（package.json / package-lock.json ×2 / Cargo.toml / tauri.conf.json）
  *   2. i18n 中英键对等（src/js/i18n.js 两个字典的键集合逐一对称）
  *   3. 三对双版文档结构对拍（章节数与代码块数两版相等——不钉死数字，等式即不变量）
- *   4. CHANGELOG 顶部形态（[Unreleased] 或与 package.json 同版本的 [X.Y.Z] - 日期）
- *   5. AGENTS.md 约定 #1 点名的六个双版文档文件全部存在
+ *   4. AGENTS.md 约定 #1 点名的六个双版文档文件全部存在
  *
  * 用法：node tools/check-repo-hygiene.mjs（任一检查失败即 exit 1）。
  * 注意：package-lock.json 含空字符串键，pwsh 的 ConvertFrom-Json 会炸——所以用 Node。
@@ -23,7 +22,7 @@ const bad = (msg) => { failures.push(msg); console.log("  ✗ " + msg); };
 const FENCE = /^\x60\x60\x60/gm; // 三个反引号开头的行（代码块围栏）
 
 // ─── 1. 版本号四处一致 ───
-console.log("[1/5] 版本号四处一致");
+console.log("[1/4] 版本号四处一致");
 {
   const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   const lock = JSON.parse(await readFile(join(root, "package-lock.json"), "utf8"));
@@ -43,7 +42,7 @@ console.log("[1/5] 版本号四处一致");
 }
 
 // ─── 2. i18n 中英键对等 ───
-console.log("[2/5] i18n 中英键对等");
+console.log("[2/4] i18n 中英键对等");
 {
   const src = await readFile(join(root, "src/js/i18n.js"), "utf8");
   const starts = [...src.matchAll(/^  ('zh-CN'|en): \{/gm)];
@@ -78,7 +77,7 @@ console.log("[2/5] i18n 中英键对等");
 }
 
 // ─── 3. 三对双版文档结构对拍 ───
-console.log("[3/5] 双版文档结构对拍（## 章节数 / 代码块数）");
+console.log("[3/4] 双版文档结构对拍（## 章节数 / 代码块数）");
 {
   const pairs = [
     ["docs/皮肤开发指南.md", "docs/skin-development-guide.md"],
@@ -102,27 +101,8 @@ console.log("[3/5] 双版文档结构对拍（## 章节数 / 代码块数）");
   }
 }
 
-// ─── 4. CHANGELOG 顶部形态（仅开发仓库——CHANGELOG.md 不同步公开仓库，缺失即跳过）───
-console.log("[4/5] CHANGELOG 顶部形态（公开仓库无此文件则跳过）");
-{
-  const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-  let cl;
-  try {
-    cl = await readFile(join(root, "CHANGELOG.md"), "utf8");
-  } catch {
-    ok("CHANGELOG.md 不存在（公开仓库形态）——跳过本项");
-  }
-  if (cl) {
-  const top = cl.match(/^## \[(.+)\]\s*(?:-\s*(\d{4}-\d{2}-\d{2}))?/m);
-  if (!top) bad("找不到版本节标题（## […]）");
-  else if (top[1] === "Unreleased") ok("顶部为 [Unreleased]（开发中形态）");
-  else if (top[1] === pkg.version && top[2]) ok("顶部 [" + top[1] + "] - " + top[2] + "，与 package.json 一致");
-  else bad("顶部节 [" + top[1] + "] 与 package.json 版本 " + pkg.version + " 不符（或缺日期）");
-  }
-}
-
-// ─── 5. AGENTS.md 约定 #1 点名文件存在 ───
-console.log("[5/5] AGENTS.md 约定 #1 点名文件存在");
+// ─── 4. AGENTS.md 约定 #1 点名文件存在 ───
+console.log("[4/4] AGENTS.md 约定 #1 点名文件存在");
 {
   const pairs = [
     "docs/皮肤开发指南.md", "docs/skin-development-guide.md",

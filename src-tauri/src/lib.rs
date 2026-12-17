@@ -734,7 +734,7 @@ fn fatal_startup_error(msg: &str) -> ! {
 
 /// 创建管理器窗口（启动建窗与销毁后唤回重建共用）。**关窗即销毁、唤回重建**：
 /// 管理器渲染进程 ~80MB 是皮肤之外最大的常驻块；「隐藏常驻秒开」的另一条路
-/// （隐藏时 TrySuspend 挂起渲染进程）已实机证伪（docs/已知问题.md），故选
+/// （隐藏时 TrySuspend 挂起渲染进程）已实机证伪，故选
 /// 销毁回收——重建代价 = WebView2 重初始化 + 页面重载（约 1s 级，用户已接受）。
 /// 注意：窗口事件处理（关窗销毁）随窗重建重挂；前端瞬态（选中皮肤、搜索词）
 /// 不保留——列表/主题/权限等全部从后端配置重建。
@@ -1264,8 +1264,7 @@ unsafe extern "system" fn native_frame_proc(
     if msg == WM_NCACTIVATE {
         // 失焦丢顶边描边的修法：这套「无 CAPTION 的 THICKFRAME|BORDER」配方下，
         // DWM 只在窗口活动态画顶边 1px 描边——失焦时根本不画（不是画成浅色，
-        // 探针实证 tools/win32-probes/focus-frame-probe.ps1 与
-        // manager-focus-frame.ps1：失焦后窗口顶行像素=背景）。这套配方的帧外观
+        // 探针实证（脚本未随仓库留存）：失焦后窗口顶行像素=背景）。这套配方的帧外观
         // 完全由 WM_NCACTIVATE 的默认处理上报驱动，故先放行原参数——tao 用它做
         // 焦点簿记（window_state.set_active + focus 事件，管理器 hover-ok 门控
         // 依赖这些事件；其 ProcResult::DefWindowProc 会把真实状态报给 DWM）——
@@ -1318,7 +1317,7 @@ unsafe extern "system" fn native_frame_proc(
         //    这里把 client 矩形改写为显示器 work area；窗口矩形本身的摆放
         //    由上面的 WM_GETMINMAXINFO 分支同步修正（否则底边非客户区会把
         //    非置顶任务栏整段盖掉）。
-        // 探针实证 tools/win32-probes/top-inset-probe.ps1：还原态 clientTop
+        // 探针实证（脚本未随仓库留存）：还原态 clientTop
         // 8px→1px、最大化 client=rcWork 精确贴合，两种状态下边框/阴影/无
         // 标题栏均完好（不触发细框环那条「DWM 画出完整标题栏」的坑）。
         let params = &mut *(l_param.0 as *mut NCCALCSIZE_PARAMS);
@@ -1356,13 +1355,13 @@ unsafe extern "system" fn native_frame_proc(
 /// 「work area + 边框膨胀」——无 WS_CAPTION 时系统按全矩形摆窗，client 与
 /// 窗口底边非客户区都会盖住任务栏）——DWM 随即绘制
 /// 原生 1px 边框与阴影而无标题栏。Win10 探针实证
-/// （tools/win32-probes/frame-probe.ps1）：
+/// （脚本未随仓库留存）：
 ///   - NCCALCSIZE 归零（tao 对无边框窗的默认行为）→ DWM 什么都不画；
 ///   - 部分非客户区（细框环）→ DWM 画出完整标题栏；
 ///   - 唯有「WS_THICKFRAME|WS_BORDER、无 WS_CAPTION、NCCALCSIZE 默认」
 ///     = 原生框+影+无标题栏。
 ///
-/// client/摆窗修正方案另经 tools/win32-probes/top-inset-probe.ps1 实证：
+/// client/摆窗修正方案另经同批上机探针实证：
 /// 还原态 clientTop 8px→1px、最大化 rect=work+膨胀 且 client=rcWork 精确
 /// 贴合、边框+阴影完好、不触发细框环的标题栏坑。
 /// SetWindowSubclass 必须在窗口属主线程调用（跨线程失败，见 factory.rs）。

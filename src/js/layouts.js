@@ -3,7 +3,7 @@
  *
  * 布局 = 加载集 + 各皮肤几何（位置/尺寸）+ 显隐（语义边界：皮肤行为配置
  * 不归布局管，仍归各皮肤 skin_settings 自管）。骨架 = 功能面板模板
- * （docs/设计规范.md §3.3：panel-head/副题/右上角 × + panel-body）；
+ * （panel-head/副题/右上角 × + panel-body）；
  * 遮罩/Esc 小工具与 confirm 系同源（dom.js）。
  *
  * 面板结构：panel-head（标题 + 副题 + ×）→ 保存区（名称输入 + 存档主钮，

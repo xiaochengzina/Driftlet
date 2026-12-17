@@ -1,7 +1,7 @@
 name: Release
 
-# 发布候选构建 + 可选代码签名（SignPath Foundation）。与 ci.yml 同一约定：
-# 同一文件两仓库通用（开发仓库 master / 公开仓库 main）。
+# 发布候选构建 + 可选代码签名（SignPath Foundation）。开发、发布同在本仓库同一条
+# main 线上（不再有独立的开发仓库），触发方式与产物口径见下。
 #
 # 触发方式：仅手动（workflow_dispatch）。流程：
 #   1. 四处版本号一致性闸门（AGENTS.md 硬性约定 #3）
@@ -10,13 +10,13 @@ name: Release
 #      面向无网络机器；应用内更新仍只下载标准版）
 #   3. 上传未签名安装包为 workflow artifact（SignPath 可验证来源的前提）
 #   4. 满足两个条件才提交签名请求（否则跳过，产物即未签名包）：
-#      - 运行在公开仓库 xiaochengzina/Driftlet（SignPath 签名绑定公开仓库的
-#        可验证构建；在开发仓库/镜像上跑只能构建，不会也不应签名）
+#      - 运行在本仓库 xiaochengzina/Driftlet（SignPath 签名绑定公开可验证构建；
+#        在 fork/镜像上跑只能构建，不会也不应签名）
 #      - 仓库变量 SIGNPATH_ENABLED = true（SignPath 审批通过、后台配置完成后开启）
 #   5. 签名完成（后台人工审批，最长等 1 小时）→ 计算已签名包 SHA-256 → 上传
 #
 # 发布动作（gh release create / 上传资产）不在本工作流内——见
-# docs/公开发布流程.md（仅开发仓库留存）：下载已签名产物、实机过清单后手动发 release。
+# docs/架构与机制总览.md §13（中文版）：下载已签名产物、实机过一遍后手动发 release。
 #
 # SignPath 侧一次性配置（后台 UI，非本文件）：
 #   Organization 接入 Trusted Build System "GitHub.com" 并 link 到 Project；
@@ -25,7 +25,7 @@ name: Release
 #   且文件名模式需同时覆盖 *setup.exe 与 *setup-offline.exe（两个签名请求）；
 #   元数据限制：product name = "Driftlet"（NSIS 模板已写 VIAddVersionKey）。
 #
-# 需要在公开仓库设置的机密/变量（GitHub Settings，不落任何文件）：
+# 需要在本仓库设置的机密/变量（GitHub Settings，不落任何文件）：
 #   secrets.SIGNPATH_API_TOKEN        —— SignPath 用户的 API token（submitter 权限）
 #   vars.SIGNPATH_ORGANIZATION_ID     —— SignPath 组织 ID
 #   vars.SIGNPATH_PROJECT_SLUG        —— SignPath 项目 slug
@@ -173,7 +173,7 @@ jobs:
           skip-decompress: true
 
       # 第二个签名请求（离线版）：SignPath 侧的 artifact configuration 需覆盖
-      # *setup-offline.exe 文件名模式（一次性配置，见 docs/公开发布流程.md 文末清单）
+      # *setup-offline.exe 文件名模式（一次性配置，在 SignPath 后台完成，不落仓库）
       - name: Submit offline signing request (SignPath)
         id: signpath_offline
         if: github.repository == 'xiaochengzina/Driftlet' && vars.SIGNPATH_ENABLED == 'true'
@@ -255,8 +255,8 @@ jobs:
             $md += ""
             $md += "release notes 末尾的 ``SHA256:`` 一行必须填**已签名包**的哈希——应用内更新下载的就是它。"
           } else {
-            $md += "- 签名未执行（非公开仓库，或 ``vars.SIGNPATH_ENABLED`` 未开启）：发布只能用未签名包，notes 的 ``SHA256:`` 填未签名哈希。"
+            $md += "- 签名未执行（非本仓库，或 ``vars.SIGNPATH_ENABLED`` 未开启）：发布只能用未签名包，notes 的 ``SHA256:`` 填未签名哈希。"
           }
           $md += ""
-          $md += "下一步（手动）：下载产物 → 实机过测试清单 → ``gh release create``（见 docs/公开发布流程.md，仅开发仓库留存）。"
+          $md += "下一步（手动）：下载产物 → 实机把主要路径过一遍 → ``gh release create``（见 docs/架构与机制总览.md §13）。"
           $md -join "`n" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8

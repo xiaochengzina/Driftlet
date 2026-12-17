@@ -593,8 +593,8 @@ export default class SkinEditor {
           </div>
         </div>
 
-        <!-- 操作：按语义分行——状态 / 维护 / 危险（docs/设计规范.md §2.5；
-             旧版按钮平铺堆叠问题见重构方案 P2-3） -->
+        <!-- 操作：按语义分行——状态 / 维护 / 危险
+             （旧版按钮平铺堆叠是被否的形态，勿回退） -->
         <div class="config-section">
           <h3>${t('editor.actions')}<span class="sec-en">ACTIONS</span></h3>
           <div class="action-group">

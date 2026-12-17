@@ -8,10 +8,10 @@
 
 - [ ] `cargo test --manifest-path src-tauri/Cargo.toml` 全绿，`npx vite build` 通过
 - [ ] `node tools/check-repo-hygiene.mjs` 通过（版本号四处 / i18n 中英键 / 双版文档结构）
-- [ ] 改了对外行为 → 双版文档已同步（皮肤开发指南 / 关键机制 / 架构总览三对按需）；CHANGELOG 由维护者合入后补充（公开仓库不含该文件）
+- [ ] 改了对外行为 → 双版文档已同步（皮肤开发指南 / 关键机制 / 架构总览三对按需）；更新说明由维护者在发布时写进 releases 页 notes
 - [ ] 改了 `src-tauri/src/skin/{types,loader,package}.rs` 的校验/上限 → pack-skin 镜像已同步并重建 exe
 - [ ] 新增/改了 IPC 命令 → `policy.rs` 的 `COMMAND_POLICIES` 已登记，函数体带对应闸门
-- [ ] 新功能 → 已补测试；发布相关改动 → 已通知维护者补实机测试清单条目（仅开发仓库）
+- [ ] 新功能 → 已补测试；发布相关改动 → 实机手工验证的「步骤 + 预期」已写进提交信息
 
 ## 截图 / 录屏
 

@@ -103,7 +103,7 @@ npm run tauri build
 │   ├── skin/             # 皮肤扫描、加载、配置、.dskin 包安装
 │   └── skin_api/         # 皮肤可调的系统信息与敏感能力命令（require_perm 鉴权）
 ├── src-tauri/capabilities/ # 窗口权限：default.json（主窗口）/ log.json（日志窗口）/ skin.json（皮肤窗口，空权限）
-├── examples/             # 官方皮肤族「屿 · Isles」开发源（设计规范 / shared 基座 / isles-* 皮肤，随安装包内置为「默认皮肤」组）
+├── examples/             # 官方皮肤族「屿 · Isles」开发源（shared 基座 / isles-* 皮肤，随安装包内置为「默认皮肤」组）
 ├── demos/                # 演示皮肤源（参考实现，以独立 .dskin 分发，不随安装包打包）
 │   ├── controls-demo/        # 全部设置控件演示（中英双语、界面语言跟随管理器）
 │   ├── sys-monitor/          # 系统监视（只读系统信息接口全家桶）
@@ -116,8 +116,7 @@ npm run tauri build
 │   └── driftlet.d.ts         # 桥与全部命令的类型定义（编辑器自动补全）
 ├── tools/
 │   ├── pack-skin.exe     # 皮肤打包工具（免安装，生成 .dskin）
-│   ├── pack-skin/        # 打包工具源码（Rust）
-│   └── win32-probes/     # Windows 窗口探测脚本（调试用）
+│   └── pack-skin/        # 打包工具源码（Rust）
 └── docs/                 # 开发文档
     ├── 皮肤开发指南.md    # 皮肤创作者接口文档与规范
     ├── skin-development-guide.md   # 皮肤开发指南（英文对照）

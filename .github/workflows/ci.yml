@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master, main]  # 开发仓库 master / 公开仓库 main（同一文件两仓库通用）
+    branches: [main]  # 单仓库：开发、发布都在这条线上
   pull_request:
 
 jobs:
@@ -17,7 +17,7 @@ jobs:
         with:
           components: rustfmt, clippy
       # 仓库卫生闸：版本号四处一致 / i18n 中英键对等 / 三对双版文档结构对拍
-      # / CHANGELOG 顶部形态 / 约定 #1 点名文件存在——文档漂移从人肉审查降级为构建失败
+      # / 约定 #1 点名文件存在——文档漂移从人肉审查降级为构建失败
       - name: Repo hygiene checks
         run: node tools/check-repo-hygiene.mjs
       - name: Frontend build

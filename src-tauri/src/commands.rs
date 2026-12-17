@@ -2390,7 +2390,7 @@ pub fn take_update_auto_checked(window: tauri::WebviewWindow, app: AppHandle) ->
         .swap(true, std::sync::atomic::Ordering::SeqCst)
 }
 
-// ─── 专注模式（方案：docs/proposals/专注模式方案-2026-09.md） ───
+// ─── 专注模式（语义定案见 focus.rs 模块头） ───
 
 /// 专注模式面板读态
 #[derive(serde::Serialize)]

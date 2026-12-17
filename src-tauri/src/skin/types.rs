@@ -418,7 +418,7 @@ pub struct SkinRuntimeConfig {
     #[serde(default)]
     pub hotkey: String,
     /// 专注模式白名单（豁免）：专注模式进入时不隐藏/不卸载该皮肤。
-    /// 专注模式面板集中管理（docs/proposals/专注模式方案-2026-09.md）。
+    /// 专注模式面板集中管理。
     #[serde(default)]
     pub focus_exempt: bool,
     // 「皮肤设置」页的用户值存在皮肤文件夹的 settings.json 里，不在此结构

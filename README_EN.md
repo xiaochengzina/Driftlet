@@ -103,7 +103,7 @@ npm run tauri build
 │   ├── skin/             # Skin scanning, loading, config, .dskin package installation
 │   └── skin_api/         # System info and sensitive-capability commands callable by skins (require_perm authorization)
 ├── src-tauri/capabilities/ # Window permissions: default.json (main window) / log.json (log window) / skin.json (skin windows, empty permissions)
-├── examples/             # Official skin family "Isles" sources (design spec / shared base / isles-* skins, bundled into the installer as the "Default Skins" group)
+├── examples/             # Official skin family "Isles" sources (shared base / isles-* skins, bundled into the installer as the "Default Skins" group)
 ├── demos/                # Demo skin sources (reference; shipped as standalone .dskin, not bundled)
 │   ├── controls-demo/        # Demo of all settings controls (bilingual; UI language follows the manager)
 │   ├── sys-monitor/          # System monitor (the read-only system-info API set)
@@ -116,8 +116,7 @@ npm run tauri build
 │   └── driftlet.d.ts         # Type definitions for the bridge and all commands (editor autocomplete)
 ├── tools/
 │   ├── pack-skin.exe     # Skin packaging tool (standalone, generates .dskin)
-│   ├── pack-skin/        # Packaging tool source (Rust)
-│   └── win32-probes/     # Windows window probing scripts (for debugging)
+│   └── pack-skin/        # Packaging tool source (Rust)
 └── docs/                 # Development docs
     ├── 皮肤开发指南.md    # Interface docs and specs for skin creators
     ├── skin-development-guide.md   # Skin development guide (English)

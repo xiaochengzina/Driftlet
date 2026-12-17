@@ -239,9 +239,8 @@ class App {
       </div>
       <div class="app-body">
         <!-- 导航栏（图标 + 文字标签）：全局功能入口自上而下，主题/设置
-             钉底（.nav-bottom 起）。新小功能的落位规则见 docs/设计规范.md
-             §2.2——导航项 + 功能面板是默认答案；列表级操作（刷新/打开
-             文件夹）在侧栏头部，不进导航栏 -->
+             钉底（.nav-bottom 起）。新小功能的落位规则：导航项 + 功能面板
+             是默认答案；列表级操作（刷新/打开文件夹）在侧栏头部，不进导航栏 -->
         <nav class="nav-rail">
           <button id="btn-layouts" class="nav-item" title="${t('layout.title')}">
             <span class="nav-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></span>

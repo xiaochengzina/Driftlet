@@ -3,8 +3,8 @@
 /// on both Windows 10 and Windows 11.
 ///
 /// What Win+D actually does to a pinned skin (verified empirically on
-/// Win10 21H2 against the real app, tools/win32-probes; Win11 复测
-/// 2026-09-17 经 showdesktop-stagger-probe.ps1：全程零 IsIconic/
+/// Win10 21H2 against the real app; Win11 复测
+/// 2026-09-17 经上机探针复跑：全程零 IsIconic/
 /// IsVisible 翻转，同口径成立——恢复时同帧重现，无逐张 stagger):
 ///
 ///   * The skin is NOT minimized.  Minimize-all only targets windows that
