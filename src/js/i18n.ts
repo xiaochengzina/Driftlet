@@ -1,6 +1,5 @@
-// @ts-check
 /**
- * i18n.js — 界面语言（zh-CN / en）
+ * i18n.ts — 界面语言（zh-CN / en）
  *
  * 扁平点分键字典；t() 支持 {name} 形式的简单占位替换。
  * 当前语言持久化在后端 AppConfig.language：启动时 initI18n() 读取，
@@ -878,34 +877,40 @@ const MESSAGES = {
   },
 };
 
-let currentLang = DEFAULT_LANG;
+/** 词典里真实存在的语言码（由 MESSAGES 的键推出，加语言不用改这里） */
+type Lang = keyof typeof MESSAGES;
+
+let currentLang: Lang = DEFAULT_LANG;
 
 /**
  * 界面文案键的类型 = 中文词典的键联合。任何 `t('typo')` 在启用检查的文件里
  * 直接编译失败——而不是把键名印到界面上等人去点。
- * @typedef {keyof (typeof MESSAGES)['zh-CN']} MessageKey
  */
+export type MessageKey = keyof (typeof MESSAGES)['zh-CN'];
 
 /**
  * 中英键**缺一侧**在此报错（en 少键 → 不可赋值）。
  * 多键（en 有、zh 无）这一方向仍由 `npm run check` 的双向键集合对比兜住——
- * 结构赋值允许多余属性，JSDoc 里硬造 never 断言不值得，脚本已经管住了。
- * @type {Record<MessageKey, string>}
+ * 结构赋值允许多余属性，硬造 never 断言不值得，脚本已经管住了。
  */
-const EN_KEYS_MUST_COVER_ZH = MESSAGES.en;
+const EN_KEYS_MUST_COVER_ZH: Record<MessageKey, string> = MESSAGES.en;
 void EN_KEYS_MUST_COVER_ZH; // 仅为类型断言存在，不参与运行时
 
-export function getLang() {
+/**
+ * 字符串是否是词典里的语言码。运行时对着 MESSAGES 查，不做名字硬编码；
+ * 调用方拿到的多是 `string | null`（URL query、dataset、后端配置），
+ * 用它窄化成 Lang 比逐点 cast 诚实。
+ */
+function isLang(v: string | null | undefined): v is Lang {
+  return !!v && v in MESSAGES;
+}
+
+export function getLang(): Lang {
   return currentLang;
 }
 
 // 取词：当前语言 → zh-CN 兜底 → 键名本身；params 做 {name} 占位替换
-/**
- * @param {MessageKey} key 只接受词典里真实存在的键
- * @param {Record<string, string | number>} [params] `{name}` 占位替换值
- * @returns {string}
- */
-export function t(key, params) {
+export function t(key: MessageKey, params?: Record<string, string | number>): string {
   let s = MESSAGES[currentLang]?.[key] ?? MESSAGES[DEFAULT_LANG][key] ?? key;
   if (params) {
     for (const [k, v] of Object.entries(params)) {
@@ -922,24 +927,25 @@ export function t(key, params) {
  * forceLang：日志窗口这类调不动 get_app_config 的页面，由后端把语言
  * 烘焙进 URL query 传进来。
  */
-export async function initI18n(forceLang) {
-  if (forceLang && MESSAGES[forceLang]) {
+export async function initI18n(forceLang?: string | null): Promise<void> {
+  if (isLang(forceLang)) {
     currentLang = forceLang;
     document.documentElement.lang = currentLang;
     return;
   }
   try {
     const config = await API.getAppConfig();
-    if (config?.language && MESSAGES[config.language]) {
-      currentLang = config.language;
+    const configured = config?.language;
+    if (isLang(configured)) {
+      currentLang = configured;
     }
   } catch { /* 配置读取失败则保持默认语言 */ }
   document.documentElement.lang = currentLang;
 }
 
 /** 切换语言：立即生效，写回后端（失败不阻塞界面），然后全量重绘 */
-export function applyLang(lang) {
-  if (!MESSAGES[lang] || lang === currentLang) return;
+export function applyLang(lang: string): void {
+  if (!isLang(lang) || lang === currentLang) return;
   currentLang = lang;
   document.documentElement.lang = lang;
   API.setLanguage(lang).catch(err => console.error('setLanguage failed:', err));
