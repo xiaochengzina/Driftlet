@@ -23,6 +23,8 @@ pub const MAX_ENTRIES: usize = 1000;
 /// 单条消息字符上限：截断防爆量（皮肤可能发来整段 JSON/堆栈）。
 pub const MAX_MESSAGE_CHARS: usize = 1000;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LogLevel {
@@ -42,11 +44,18 @@ impl LogLevel {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Serialize)]
 pub struct LogEntry {
     /// 单调递增序号：前端 listen 与快照合并时按它去重排序。
+    /// ts(type = "number") 覆写：ts-rs 默认把 u64 映射成 bigint，但 serde
+    /// 序列化成 JSON number（前端拿到的就是 number），且 seq 每进程从 0
+    /// 递增、远不到 2^53。
+    #[cfg_attr(test, ts(type = "number"))]
     pub seq: u64,
     /// Unix epoch 毫秒（前端转本地 HH:MM:SS 显示）。
+    #[cfg_attr(test, ts(type = "number"))]
     pub ts_ms: u64,
     pub level: LogLevel,
     /// "backend" 或 "skin:<id>"。

@@ -33,4 +33,6 @@ declare global {
   type BackupInspection = import("../js/types/gen/BackupInspection").BackupInspection;
   type BackupSkinInfo = import("../js/types/gen/BackupSkinInfo").BackupSkinInfo;
   type UpdateCheckResult = import("../js/types/gen/UpdateCheckResult").UpdateCheckResult;
+  type LogEntry = import("../js/types/gen/LogEntry").LogEntry;
+  type LogLevel = import("../js/types/gen/LogLevel").LogLevel;
 }

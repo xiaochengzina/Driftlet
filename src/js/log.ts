@@ -1,7 +1,6 @@
-// @ts-check
-import { $$ } from './dom';
+import { $$, $, $select, elOf, selectOf } from './dom';
 /**
- * log.js — 日志窗口（label "log"，由设置页「高级」页签 open_log_window 创建；
+ * log.ts — 日志窗口（label "log"，由设置页「高级」页签 open_log_window 创建；
  * 打开成功后设置页自动关闭）
  *
  * 数据约定（与后端 app_log.rs 对应）：
@@ -18,6 +17,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { initI18n, t } from './i18n';
+import type { MessageKey } from './i18n';
 import { applyTheme } from './settings';
 
 // 与后端 app_log::MAX_ENTRIES 保持一致
@@ -25,44 +25,55 @@ const MAX_ENTRIES = 1000;
 // 滚动条距底小于该值时，新条目到达才跟随滚动（用户上翻时不拽动）
 const STICKY_BOTTOM_PX = 30;
 
-/** @type {{ seq: number, ts_ms: number, level: string, source: string, message: string }[]} */
-let entries = [];
+/** 后端 app_log::LogLevel 生成的联合（ts-rs 已按 serde rename_all 出小写值） */
+type LevelFilter = LogLevel;
+
+// 条目形状 = 后端 LogEntry（由 ts-rs 生成，见 src/js/types/gen/LogEntry.ts）
+let entries: LogEntry[] = [];
 // listen 已注册、快照未返回期间到达的增量（boot 后转纯追加）
-let pendingLive = null;
+let pendingLive: LogEntry[] | null = null;
 // source: 'all' | 'backend' | 'skin:<id>'（精确匹配单个皮肤）
-const filters = { info: true, warn: true, error: true, source: 'all' };
+const filters: Record<LevelFilter, boolean> & { source: string } = {
+  info: true, warn: true, error: true, source: 'all',
+};
 // 已出现的皮肤来源集合：appendLive 据此发现新来源并重建过滤选项
-let knownSources = new Set();
+let knownSources = new Set<string>();
 // 清空水位（clear_app_log 返回的后端 seq 水位）：≤ 此值的迟到条目丢弃
 let clearWater = 0;
 
-let listEl = null;
-let emptyEl = null;
+let listEl: HTMLElement | null = null;
+let emptyEl: HTMLElement | null = null;
 
-function fmtTime(tsMs) {
+function fmtTime(tsMs: number): string {
   const d = new Date(tsMs);
-  const p = (n) => String(n).padStart(2, '0');
+  const p = (n: number) => String(n).padStart(2, '0');
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-function sourceLabel(source) {
+function sourceLabel(source: string): string {
   if (source === 'backend') return t('log.sourceBackend');
   if (source.startsWith('skin:')) return `${t('log.sourceSkin')} ${source.slice(5)}`;
   return source;
 }
 
-function passesFilter(entry) {
-  // 原型链键防护：未知级别（后端未来新增）按 info 兜底显示，不因
-  // filters['xxx'] 落到原型方法/undefined 而整条消失
-  const levelOk = Object.hasOwn(filters, entry.level) ? filters[entry.level] : filters.info;
+/**
+ * 原型链键防护：未知级别（后端未来新增）按 info 兜底显示，不因
+ * filters['xxx'] 落到原型方法/undefined 而整条消失。
+ */
+function isKnownLevel(level: string): level is LevelFilter {
+  return Object.hasOwn(filters, level);
+}
+
+function passesFilter(entry: LogEntry): boolean {
+  const levelOk = isKnownLevel(entry.level) ? filters[entry.level] : filters.info;
   if (!levelOk) return false;
   if (filters.source === 'all') return true;
   return entry.source === filters.source;
 }
 
 /** 当前条目里出现过的皮肤来源（保持首次出现顺序） */
-function collectSkinSources() {
-  const out = [];
+function collectSkinSources(): string[] {
+  const out: string[] = [];
   for (const e of entries) {
     if (e.source !== 'backend' && !out.includes(e.source)) out.push(e.source);
   }
@@ -71,15 +82,15 @@ function collectSkinSources() {
 
 /** 按当前条目重建来源过滤选项；filters.source 选中的皮肤无条目时选项保留
  * （清空日志不改变过滤选择，与级别开关的既有行为一致） */
-function rebuildSourceOptions() {
-  const select = /** @type {HTMLSelectElement | null} */ (document.getElementById('log-source'));
+function rebuildSourceOptions(): void {
+  const select = $select('#log-source');
   if (!select) return;
   const skins = collectSkinSources();
   if (filters.source.startsWith('skin:') && !skins.includes(filters.source)) {
     skins.push(filters.source);
   }
   select.textContent = '';
-  const mk = (value, label) => {
+  const mk = (value: string, label: string) => {
     const o = document.createElement('option');
     o.value = value;
     o.textContent = label;
@@ -91,7 +102,7 @@ function rebuildSourceOptions() {
   select.value = filters.source;
 }
 
-function makeEntryNode(entry) {
+function makeEntryNode(entry: LogEntry): HTMLElement {
   const row = document.createElement('div');
   row.className = `log-entry log-${entry.level}`;
 
@@ -103,8 +114,7 @@ function makeEntryNode(entry) {
   level.className = 'log-level';
   // 级别文案键走静态映射（而不是拼 `log.level${Level}`）：t() 的键是词典键联合，
   // 拼串会绕过编译期校验，新增级别时漏配键也会静默把键名印到界面上
-  /** @type {Record<string, "log.levelInfo" | "log.levelWarn" | "log.levelError">} */
-  const LEVEL_KEYS = { info: 'log.levelInfo', warn: 'log.levelWarn', error: 'log.levelError' };
+  const LEVEL_KEYS: Record<LogLevel, MessageKey> = { info: 'log.levelInfo', warn: 'log.levelWarn', error: 'log.levelError' };
   level.textContent = t(LEVEL_KEYS[entry.level] ?? 'log.levelInfo');
 
   const source = document.createElement('span');
@@ -119,17 +129,17 @@ function makeEntryNode(entry) {
   return row;
 }
 
-function trimDom() {
+function trimDom(): void {
   while (listEl.children.length > MAX_ENTRIES) {
     listEl.firstChild.remove();
   }
 }
 
-function nearBottom() {
+function nearBottom(): boolean {
   return listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < STICKY_BOTTOM_PX;
 }
 
-function appendLive(entry) {
+function appendLive(entry: LogEntry): void {
   // 清空水位及以下的迟到条目（100ms 合批窗内在途的）一律丢弃——否则
   // 刚清空的日志又被复活（2026-09 全库审查 F6）
   if (entry.seq <= clearWater) return;
@@ -149,7 +159,7 @@ function appendLive(entry) {
 }
 
 /** 过滤条件变化后全量重渲染（只对本地数组操作，不动后端数据） */
-function renderAll() {
+function renderAll(): void {
   listEl.textContent = '';
   const visible = entries.filter(passesFilter);
   const frag = document.createDocumentFragment();
@@ -162,7 +172,7 @@ function renderAll() {
   listEl.scrollTop = listEl.scrollHeight;
 }
 
-function renderShell() {
+function renderShell(): void {
   document.getElementById('app').innerHTML = `
     <div class="titlebar" data-tauri-drag-region="deep">
       <div class="brand">
@@ -187,24 +197,25 @@ function renderShell() {
     <div class="log-list" id="log-list"></div>
     <div class="log-empty" id="log-empty">${t('log.empty')}</div>`;
 
-  listEl = document.getElementById('log-list');
-  emptyEl = document.getElementById('log-empty');
+  listEl = $('#log-list');
+  emptyEl = $('#log-empty');
 
   const win = getCurrentWindow();
-  document.getElementById('btn-minimize').onclick = (e) => { /** @type {HTMLElement} */ (e.currentTarget).blur(); win.minimize(); };
-  document.getElementById('btn-close').onclick = (e) => { /** @type {HTMLElement} */ (e.currentTarget).blur(); win.close(); };
+  document.getElementById('btn-minimize').onclick = (e) => { elOf(e).blur(); win.minimize(); };
+  document.getElementById('btn-close').onclick = (e) => { elOf(e).blur(); win.close(); };
 
   $$('.log-chip').forEach((chip) => {
     chip.onclick = () => {
       const level = chip.dataset.level;
+      if (typeof level !== 'string' || !isKnownLevel(level)) return;
       filters[level] = !filters[level];
       chip.classList.toggle('active', filters[level]);
       renderAll();
     };
   });
-  const sourceSel = /** @type {HTMLSelectElement | null} */ (document.getElementById('log-source'));
+  const sourceSel = $select('#log-source');
   sourceSel.onchange = (e) => {
-    filters.source = /** @type {HTMLSelectElement} */ (e.target).value;
+    filters.source = selectOf(e).value;
     renderAll();
   };
   document.getElementById('log-clear').onclick = async () => {
@@ -212,7 +223,7 @@ function renderShell() {
     // 刻的 seq 水位——本地只保留水位以上的条目，且此后水位及以下的迟到
     // 条目（100ms 合批窗内在途的）由 appendLive 丢弃，前后端不再分歧
     try {
-      const water = await invoke('clear_app_log');
+      const water = await invoke<number>('clear_app_log');
       clearWater = water;
       entries = entries.filter((e) => e.seq > water);
       knownSources.clear();
@@ -225,7 +236,7 @@ function renderShell() {
   };
 }
 
-async function boot() {
+async function boot(): Promise<void> {
   const params = new URLSearchParams(location.search);
   applyTheme(params.get('theme') || 'auto');
   await initI18n(params.get('lang'));
@@ -244,7 +255,7 @@ async function boot() {
   // 后端 100ms 合批：payload 可能是单条也可能是数组（高频日志合并下发），
   // 两种形状都兼容
   pendingLive = [];
-  await listen('app-log-added', (event) => {
+  await listen<LogEntry | LogEntry[]>('app-log-added', (event) => {
     const items = Array.isArray(event.payload) ? event.payload : [event.payload];
     if (pendingLive) {
       pendingLive.push(...items);
@@ -253,8 +264,8 @@ async function boot() {
     }
   });
   try {
-    const snapshot = await invoke('get_app_log');
-    const bySeq = new Map();
+    const snapshot = await invoke<LogEntry[]>('get_app_log');
+    const bySeq = new Map<number, LogEntry>();
     for (const e of snapshot) bySeq.set(e.seq, e);
     for (const e of pendingLive) bySeq.set(e.seq, e);
     entries = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
