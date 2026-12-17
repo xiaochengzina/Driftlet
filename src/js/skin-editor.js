@@ -1359,7 +1359,7 @@ export default class SkinEditor {
   }
 
   bindToggle(id, onChange) {
-    this.container.querySelector('#' + id)?.addEventListener('change', function () {
+    this.container.querySelector('#' + id)?.addEventListener('change', /** @this {HTMLInputElement} */ function () {
       onChange(this.checked);
     });
   }
