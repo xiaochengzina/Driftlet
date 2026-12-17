@@ -2,10 +2,10 @@
 /**
  * skin-list.js — 皮肤列表组件
  */
-import API from './api.js';
-import showToast from './toast.js';
-import { t } from './i18n.js';
-import { esc, escAttr, dispName, skinStatus, confirmDialog, bindEsc, closeOnMaskClick, $, $$, $button, $input, closestEl, elOf } from './dom.js';
+import API from './api';
+import showToast from './toast';
+import { t } from './i18n';
+import { esc, escAttr, dispName, skinStatus, confirmDialog, bindEsc, closeOnMaskClick, $, $$, $button, $input, closestEl, elOf } from './dom';
 
 export default class SkinList {
   /**

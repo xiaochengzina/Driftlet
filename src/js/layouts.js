@@ -13,10 +13,10 @@
  * Feather 细线条语系（路径逐字照抄勿手绘改动）。关闭出口 = 右上角 × /
  * 点遮罩 / Esc。
  */
-import API from './api.js';
-import showToast from './toast.js';
-import { t } from './i18n.js';
-import { esc, escAttr, confirmDialog, bindEsc, closeOnMaskClick, $, $input, $button, closestEl, elOf, formOf } from './dom.js';
+import API from './api';
+import showToast from './toast';
+import { t } from './i18n';
+import { esc, escAttr, confirmDialog, bindEsc, closeOnMaskClick, $, $input, $button, closestEl, elOf, formOf } from './dom';
 
 // Feather 细线条图标（stroke 语系与组菜单 / 工具栏同族；颜色全部
 // currentColor 随按钮状态走）

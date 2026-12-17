@@ -4,11 +4,11 @@
  *               通用[自启动/更新检测/标题栏警告标识] + 外观[主题/语言] + 高级[备份/日志/开发模式]）
  *               （全局快捷键设置已迁入专注模式面板，见 focus.js）
  */
-import API from './api.js';
-import showToast from './toast.js';
-import { t, getLang, applyLang } from './i18n.js';
-import { esc, escAttr, confirmDialog, dispName, $, $$, $input, $button, inputOf } from './dom.js';
-import { renderPermChipsHTML } from './perms.js';
+import API from './api';
+import showToast from './toast';
+import { t, getLang, applyLang } from './i18n';
+import { esc, escAttr, confirmDialog, dispName, $, $$, $input, $button, inputOf } from './dom';
+import { renderPermChipsHTML } from './perms';
 
 // 当前打开的设置面板实例（供语言切换后原地重绘；关闭时清空）
 let openSettings = null;

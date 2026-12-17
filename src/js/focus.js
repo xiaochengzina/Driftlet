@@ -7,10 +7,10 @@
  * 别处触发（热键/托盘/全屏）经 focus-mode-changed 事件即时联动。
  * toast 统一由 app.js 的事件监听弹出（面板内只更新显示，双通道会双 toast）。
  */
-import API from './api.js';
-import showToast from './toast.js';
-import { t } from './i18n.js';
-import { esc, escAttr, dispName, skinStatus, bindEsc, closeOnMaskClick, bindHotkeyCapture, $, $$, $button, $input } from './dom.js';
+import API from './api';
+import showToast from './toast';
+import { t } from './i18n';
+import { esc, escAttr, dispName, skinStatus, bindEsc, closeOnMaskClick, bindHotkeyCapture, $, $$, $button, $input } from './dom';
 
 export default class FocusPanel {
   constructor() {

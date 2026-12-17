@@ -6,10 +6,10 @@
  *   检查中 → 确认 → 安装中 → 完成 / 失败
  * 检查或安装失败都进入失败态，给出后端返回的原因。
  */
-import API from './api.js';
-import { t } from './i18n.js';
-import { esc, dispName, dispDesc, $, $button } from './dom.js';
-import { renderPermsHTML } from './perms.js';
+import API from './api';
+import { t } from './i18n';
+import { esc, dispName, dispDesc, $, $button } from './dom';
+import { renderPermsHTML } from './perms';
 
 export default class InstallWizard {
   /**

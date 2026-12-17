@@ -9,7 +9,7 @@
  * closeOnMaskClick 是其拆出的小工具，结构特殊的弹窗（如更新提示）
  * 可只复用小工具而不套用工厂。
  */
-import { t, getLang } from './i18n.js';
+import { t, getLang } from './i18n';
 
 /**
  * 类型化选择器：本项目取的都是 HTML 元素，lib.dom 的 querySelector 返回 Element

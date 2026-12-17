@@ -10,8 +10,8 @@
  * 皮肤可经 skin_set_setting 命令写回自己的设置值；本面板监听后端广播的
  * skin-setting-changed 事件，把对应控件原地刷新（见 _syncCustomControl）。
  */
-import API from './api.js';
-import showToast from './toast.js';
+import API from './api';
+import showToast from './toast';
 import { listen } from '@tauri-apps/api/event';
 
 // 吸附间距上限：上游事实源 = src-tauri/src/window/snap.rs 的 MAX_SNAP_GAP
@@ -22,9 +22,9 @@ const MAX_DIMENSION = 10000;  // MAX_DIMENSION（宽高上限，px）
 const MIN_ZOOM_PCT = 50;      // MIN_ZOOM（0.5）
 const MAX_ZOOM_PCT = 200;     // MAX_ZOOM（2.0）
 const MIN_OPACITY_PCT = 10;   // MIN_OPACITY（0.1）
-import { t } from './i18n.js';
-import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture, pickLocalized, $, $$, $input, $button, elOf, closestEl, inputOf } from './dom.js';
-import { renderPermChipsHTML } from './perms.js';
+import { t } from './i18n';
+import { esc, escAttr, dispName, skinStatus, confirmDialog, bindHotkeyCapture, pickLocalized, $, $$, $input, $button, elOf, closestEl, inputOf } from './dom';
+import { renderPermChipsHTML } from './perms';
 
 // 调色板缺省预设色（skin.json 未声明 options 时）
 // 12 个：与取色器、吸管同一行放下

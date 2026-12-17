@@ -1,22 +1,22 @@
 // @ts-check
-import { $ } from './dom.js';
+import { $ } from './dom';
 /**
  * app.js — 主入口
  */
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getVersion } from '@tauri-apps/api/app';
 import { listen } from '@tauri-apps/api/event';
-import API from './api.js';
-import showToast from './toast.js';
-import SkinList from './skin-list.js';
-import SkinEditor from './skin-editor.js';
-import InstallWizard from './install-wizard.js';
-import LayoutPanel from './layouts.js';
-import AboutPanel from './about.js';
-import FocusPanel from './focus.js';
-import Settings, { initTheme, refreshOpenSettings, applyTheme } from './settings.js';
-import { initUpdateCheck } from './update-check.js';
-import { t, initI18n } from './i18n.js';
+import API from './api';
+import showToast from './toast';
+import SkinList from './skin-list';
+import SkinEditor from './skin-editor';
+import InstallWizard from './install-wizard';
+import LayoutPanel from './layouts';
+import AboutPanel from './about';
+import FocusPanel from './focus';
+import Settings, { initTheme, refreshOpenSettings, applyTheme } from './settings';
+import { initUpdateCheck } from './update-check';
+import { t, initI18n } from './i18n';
 
 window.__app = null;
 

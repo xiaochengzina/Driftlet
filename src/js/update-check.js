@@ -17,9 +17,9 @@
  */
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
-import API from './api.js';
-import { t } from './i18n.js';
-import { esc, bindEsc, closeOnMaskClick, $, $button, $input } from './dom.js';
+import API from './api';
+import { t } from './i18n';
+import { esc, bindEsc, closeOnMaskClick, $, $button, $input } from './dom';
 
 export async function initUpdateCheck() {
   try {

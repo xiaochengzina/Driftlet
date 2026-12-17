@@ -9,7 +9,7 @@
  * 注意：皮肤的 settings schema 文案（label/description/group/options）
  * 由皮肤作者提供，不经过本模块，原样渲染。
  */
-import API from './api.js';
+import API from './api';
 
 const DEFAULT_LANG = 'zh-CN';
 

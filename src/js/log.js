@@ -1,5 +1,5 @@
 // @ts-check
-import { $$ } from './dom.js';
+import { $$ } from './dom';
 /**
  * log.js — 日志窗口（label "log"，由设置页「高级」页签 open_log_window 创建；
  * 打开成功后设置页自动关闭）
@@ -17,8 +17,8 @@ import { $$ } from './dom.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { initI18n, t } from './i18n.js';
-import { applyTheme } from './settings.js';
+import { initI18n, t } from './i18n';
+import { applyTheme } from './settings';
 
 // 与后端 app_log::MAX_ENTRIES 保持一致
 const MAX_ENTRIES = 1000;

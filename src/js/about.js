@@ -9,11 +9,11 @@
  * 面板；无更新/失败走 toast）。关闭出口 = 右上角 × / Esc / 点遮罩。
  */
 import { getVersion } from '@tauri-apps/api/app';
-import API from './api.js';
-import showToast from './toast.js';
-import { t } from './i18n.js';
-import { esc, bindEsc, closeOnMaskClick, $, $button } from './dom.js';
-import { checkUpdatesManual } from './update-check.js';
+import API from './api';
+import showToast from './toast';
+import { t } from './i18n';
+import { esc, bindEsc, closeOnMaskClick, $, $button } from './dom';
+import { checkUpdatesManual } from './update-check';
 
 export default class AboutPanel {
   constructor() {

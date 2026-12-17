@@ -15,8 +15,8 @@
  * 展示顺序 = 风险降序（高危红最前、低危蓝靠后、未知名最后），同档保持
  * skin.json 声明顺序，两个渲染入口一致。
  */
-import { t } from './i18n.js';
-import { esc } from './dom.js';
+import { t } from './i18n';
+import { esc } from './dom';
 
 const KNOWN = {
   registry: { labelKey: 'wizard.permRegistry', descKey: 'wizard.permRegistryDesc', risk: 'medium' },
