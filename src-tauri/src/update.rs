@@ -28,6 +28,8 @@ pub const RELEASES_LATEST_URL: &str = "https://github.com/xiaochengzina/Driftlet
 /// 公开仓库主页（关于页「仓库地址」），后端写死、不接受前端入参
 pub const REPO_URL: &str = "https://github.com/xiaochengzina/Driftlet";
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Serialize, Clone, Debug)]
 pub struct UpdateCheckResult {
     pub current_version: String,

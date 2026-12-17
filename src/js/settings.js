@@ -52,16 +52,16 @@ export default class Settings {
   async open() {
     // Load current state
     this.autostart = await API.getAutostart().catch(() => false);
-    const config = await API.getAppConfig().catch(() => ({ theme: 'auto' }));
-    this.theme = config.theme || 'auto';
-    this.hotReload = config.hot_reload === true;
+    const config = await API.getAppConfig().catch(() => null);
+    this.theme = config?.theme || 'auto';
+    this.hotReload = config?.hot_reload === true;
     // 默认开：仅显式存了 false 才视为关闭（与后端 serde default 一致）
-    this.updateCheck = config.update_check !== false;
-    this.titlebarWarnings = config.titlebar_warnings !== false;
+    this.updateCheck = config?.update_check !== false;
+    this.titlebarWarnings = config?.titlebar_warnings !== false;
     // 默认开：仅显式存了 false 才视为关闭（与后端 serde default 一致）
-    this.pauseRenderingHidden = config.pause_rendering_when_hidden !== false;
+    this.pauseRenderingHidden = config?.pause_rendering_when_hidden !== false;
     // 默认开：仅显式存了 false 才视为关闭（与后端 serde default 一致）
-    this.shareRendererProcess = config.share_renderer_process !== false;
+    this.shareRendererProcess = config?.share_renderer_process !== false;
 
     this.render();
   }

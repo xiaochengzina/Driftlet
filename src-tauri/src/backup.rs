@@ -205,6 +205,8 @@ fn add_dir(
 /// 导入前审查：备份包内的皮肤清单及其权限声明（复审 A-M2：备份导入曾绕过
 /// .dskin 安装引导页的权限展示，高权限皮肤可静默落地）。解包+校验与导入
 /// 同一条防线（extract_backup / validate_backup），只读不写。
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(serde::Serialize)]
 pub struct BackupSkinInfo {
     pub id: String,
@@ -214,6 +216,8 @@ pub struct BackupSkinInfo {
     pub permissions: Vec<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(serde::Serialize)]
 pub struct BackupInspection {
     /// 所选备份文件路径（确认后回传 import_config 执行）

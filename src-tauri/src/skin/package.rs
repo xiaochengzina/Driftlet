@@ -24,6 +24,8 @@ use skin_schema::{
 static PKG_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 包检查结果，发给前端用于确认弹窗
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/js/types/gen/"))]
 #[derive(Debug, Clone, Serialize)]
 pub struct PackageInfo {
     pub id: String,

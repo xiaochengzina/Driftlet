@@ -29,4 +29,8 @@ declare global {
   type BatchOutcome = import("../js/types/gen/BatchOutcome").BatchOutcome;
   type ImportOutcome = import("../js/types/gen/ImportOutcome").ImportOutcome;
   type TitlebarWarnings = import("../js/types/gen/TitlebarWarnings").TitlebarWarnings;
+  type PackageInfo = import("../js/types/gen/PackageInfo").PackageInfo;
+  type BackupInspection = import("../js/types/gen/BackupInspection").BackupInspection;
+  type BackupSkinInfo = import("../js/types/gen/BackupSkinInfo").BackupSkinInfo;
+  type UpdateCheckResult = import("../js/types/gen/UpdateCheckResult").UpdateCheckResult;
 }
