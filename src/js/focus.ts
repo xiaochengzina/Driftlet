@@ -1,6 +1,5 @@
-// @ts-check
 /**
- * focus.js — 专注模式面板（功能面板模板实例；模式语义定案见 focus.rs）
+ * focus.ts — 专注模式面板（功能面板模板实例；模式语义定案见 focus.rs）
  *
  * 模式的一切集中一处：状态卡（当前态 + 进入/退出主按钮）+ 动作选择器
  *（隐藏/卸载）+ 全屏自动进入开关 + 白名单勾选清单。面板开着时模式被
@@ -10,31 +9,21 @@
 import API from './api';
 import showToast from './toast';
 import { t } from './i18n';
-import { esc, escAttr, dispName, skinStatus, bindEsc, closeOnMaskClick, bindHotkeyCapture, $, $$, $button, $input } from './dom';
+import { esc, escAttr, dispName, skinStatus, bindEsc, closeOnMaskClick, bindHotkeyCapture, inputOf, $, $$, $button, $input } from './dom';
+import type { HotkeyBinding } from './dom';
 
 export default class FocusPanel {
-  /** @type {HTMLElement | null} */
-  overlay = null;
-  /** @type {(() => void) | null} */
-  _unbindEsc = null;
-  /** @type {FocusModeInfo | null} */
-  state = null;
-  /** @type {SkinInfo[]} */
-  skins;
-  /** @type {string} */
-  hotkey;
-  /** @type {{ unbind(): void } | null} */
-  _hotkeyListener = null;
-  constructor() {
-    this.overlay = null;
-    this._unbindEsc = null;
-    this.state = null;   // { active, action, auto_fullscreen, exempt: [ids] }
-    this.skins = [];     // listSkins 全量（白名单清单的数据源）
-    this.hotkey = '';    // 全局快捷键（专注模式开关的快捷键）
-    this._hotkeyListener = null;
-  }
+  overlay: HTMLElement | null = null;
+  _unbindEsc: (() => void) | null = null;
+  /** { active, action, auto_fullscreen, exempt: [ids] } */
+  state: FocusModeInfo | null = null;
+  /** listSkins 全量（白名单清单的数据源） */
+  skins: SkinInfo[] = [];
+  /** 全局快捷键（专注模式开关的快捷键） */
+  hotkey = '';
+  _hotkeyListener: HotkeyBinding | null = null;
 
-  async open() {
+  async open(): Promise<void> {
     if (this.overlay) return; // 防叠开
     try {
       const [state, skins, config] = await Promise.all([
@@ -50,7 +39,7 @@ export default class FocusPanel {
     this.render();
   }
 
-  close() {
+  close(): void {
     this._unbindEsc?.();
     this._unbindEsc = null;
     this._hotkeyListener?.unbind?.();
@@ -60,7 +49,7 @@ export default class FocusPanel {
   }
 
   /** 模式被别处触发（热键/托盘/全屏）：面板开着就原地刷新状态 */
-  async refreshState() {
+  async refreshState(): Promise<void> {
     if (!this.overlay) return;
     try {
       this.state = await API.getFocusModeState();
@@ -68,7 +57,7 @@ export default class FocusPanel {
     } catch { /* 状态拉取失败保旧显示 */ }
   }
 
-  render() {
+  render(): void {
     this._unbindEsc?.();
     this._hotkeyListener?.unbind?.();
     this._hotkeyListener = null;
@@ -199,8 +188,7 @@ export default class FocusPanel {
     // 全屏自动进入开关（失败回滚勾选态，与设置页开关同语义）
     const autoBox = $input('#focus-auto', overlay);
     autoBox.onchange = async (e) => {
-      // e.target 的类型是 EventTarget|null，checked 只在 HTMLInputElement 上
-      const box = /** @type {HTMLInputElement} */ (e.target);
+      const box = inputOf(e);
       const on = box.checked;
       try {
         await API.setFocusModeAutoFullscreen(on);
@@ -211,10 +199,10 @@ export default class FocusPanel {
       }
     };
 
-    // 全局快捷键录制（dom.js 共享件；专注模式开关的快捷键——设置页原席位
+    // 全局快捷键录制（dom.ts 共享件；专注模式开关的快捷键——设置页原席位
     // 已迁此。录制期间按下当前热键仍会真实触发一次模式切换，已知小怪癖）
     const hotkeyBtn = $button('#focus-hotkey', overlay);
-    const saveHotkey = async (combo) => {
+    const saveHotkey = async (combo: string): Promise<void> => {
       try {
         await API.setHotkey(combo);
         this.hotkey = combo;
