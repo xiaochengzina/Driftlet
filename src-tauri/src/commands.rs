@@ -4086,6 +4086,22 @@ pub fn clear_app_log(window: tauri::WebviewWindow) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 打印机枚举探针：`EnumPrintersW` 的缓冲/对齐/默认机判定只能在真机上验，
+    /// CI runner 没有打印机时只会回空清单。跑法：
+    /// `cargo test -- --ignored probe_printers --nocapture`
+    #[test]
+    #[ignore = "hardware probe — run manually with --nocapture"]
+    fn probe_printers() {
+        let rows = enum_printers();
+        println!("=== {} printer(s) ===", rows.len());
+        for r in rows {
+            println!(
+                "  name={:?} default={} offline={} driver={:?} port={:?}",
+                r.name, r.is_default, r.offline, r.driver, r.port
+            );
+        }
+    }
     use crate::skin::types::{SkinSettingDef, SkinSettingKind};
     use skin_schema::SkinSettingOption;
 
