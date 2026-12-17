@@ -6,7 +6,7 @@ Driftlet —— Windows 桌面挂件 / 桌面工具平台（Tauri v2 + WebView2 
 
 - `npm run tauri dev`：开发模式跑应用（debug 构建，含皮肤热重载 watcher）
 - `npx vite build`：前端构建（多页：index.html + log.html）
-- `npm run typecheck`：前端类型闸（`tsc --noEmit`，`checkJs` 全开，`src/js/` 每个模块都受检）
+- `npm run typecheck`：前端类型闸（`tsc --noEmit`，`src/js/` 15 个模块全为 `.ts`、全部受检）
 - `cargo test --manifest-path src-tauri/Cargo.toml`：后端全量测试（改动后必跑）
 - pack-skin 重建：`cargo build --release --manifest-path tools/pack-skin/Cargo.toml`，再把 `target/release/pack-skin.exe` 复制覆盖 `tools/pack-skin.exe`
 
