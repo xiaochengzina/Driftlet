@@ -8,13 +8,15 @@
     "build": "vite build",
     "check": "node tools/check-repo-hygiene.mjs",
     "build:offline": "node tools/build-offline.mjs",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@tauri-apps/api": "^2"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
+    "typescript": "~5.6",
     "vite": "^6"
   }
 }
