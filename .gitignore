@@ -6,6 +6,5 @@ target/
 .DS_Store
 *.log
 __pycache__/
-tools/win32-probes/out/
 
 src-tauri/vendor/*/Cargo.lock

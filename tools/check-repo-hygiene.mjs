@@ -5,13 +5,13 @@
  * 把 2026-09 全量文档审查发现的「靠人记」漂移项固化成自动闸门：
  *   1. 版本号四处一致（package.json / package-lock.json ×2 / Cargo.toml / tauri.conf.json）
  *   2. i18n 中英键对等（src/js/i18n.js 两个字典的键集合逐一对称）
- *   3. 三对双版文档结构对拍（章节数与代码块数两版相等——不钉死数字，等式即不变量）
- *   4. AGENTS.md 约定 #1 点名的六个双版文档文件全部存在
+ *   3. 三对双版文档结构对拍（章节数与代码块数两版相等——不钉死数字，等式即不变量；
+ *      文件缺失在本项即报错）
  *
  * 用法：node tools/check-repo-hygiene.mjs（任一检查失败即 exit 1）。
  * 注意：package-lock.json 含空字符串键，pwsh 的 ConvertFrom-Json 会炸——所以用 Node。
  */
-import { readFile, access } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -22,7 +22,7 @@ const bad = (msg) => { failures.push(msg); console.log("  ✗ " + msg); };
 const FENCE = /^\x60\x60\x60/gm; // 三个反引号开头的行（代码块围栏）
 
 // ─── 1. 版本号四处一致 ───
-console.log("[1/4] 版本号四处一致");
+console.log("[1/3] 版本号四处一致");
 {
   const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   const lock = JSON.parse(await readFile(join(root, "package-lock.json"), "utf8"));
@@ -42,7 +42,7 @@ console.log("[1/4] 版本号四处一致");
 }
 
 // ─── 2. i18n 中英键对等 ───
-console.log("[2/4] i18n 中英键对等");
+console.log("[2/3] i18n 中英键对等");
 {
   const src = await readFile(join(root, "src/js/i18n.js"), "utf8");
   const starts = [...src.matchAll(/^  ('zh-CN'|en): \{/gm)];
@@ -77,7 +77,7 @@ console.log("[2/4] i18n 中英键对等");
 }
 
 // ─── 3. 三对双版文档结构对拍 ───
-console.log("[3/4] 双版文档结构对拍（## 章节数 / 代码块数）");
+console.log("[3/3] 双版文档结构对拍（## 章节数 / 代码块数 / 文件存在）");
 {
   const pairs = [
     ["docs/皮肤开发指南.md", "docs/skin-development-guide.md"],
@@ -99,22 +99,6 @@ console.log("[3/4] 双版文档结构对拍（## 章节数 / 代码块数）");
     if (!diffs.length) ok(zh + " ↔ " + en + "（章节 " + count(a, /^## /gm) + "、围栏 " + count(a, FENCE) + " 两版相等）");
     else bad(zh + " ↔ " + en + " 失同步：" + diffs.map(([l, x, y]) => l + " " + x + " vs " + y).join("，"));
   }
-}
-
-// ─── 4. AGENTS.md 约定 #1 点名文件存在 ───
-console.log("[4/4] AGENTS.md 约定 #1 点名文件存在");
-{
-  const pairs = [
-    "docs/皮肤开发指南.md", "docs/skin-development-guide.md",
-    "docs/关键机制.md", "docs/critical-mechanisms.md",
-    "docs/架构与机制总览.md", "docs/architecture-and-mechanisms.md",
-  ];
-  let missing = 0;
-  for (const rel of pairs) {
-    try { await access(join(root, rel)); }
-    catch { bad("约定 #1 点名文件不存在：" + rel); missing++; }
-  }
-  if (!missing) ok("三对双版文档六个文件全部存在");
 }
 
 console.log("");

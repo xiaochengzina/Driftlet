@@ -168,7 +168,6 @@ pub fn run() {
             None::<Vec<&str>>,
         ))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         // Global hotkey hides/shows all skin windows. Only the Pressed edge
         // acts — the handler fires on release too, which would double-toggle.

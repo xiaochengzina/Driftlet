@@ -17,7 +17,7 @@ jobs:
         with:
           components: rustfmt, clippy
       # 仓库卫生闸：版本号四处一致 / i18n 中英键对等 / 三对双版文档结构对拍
-      # / 约定 #1 点名文件存在——文档漂移从人肉审查降级为构建失败
+      # （含文件存在）——文档漂移从人肉审查降级为构建失败
       - name: Repo hygiene checks
         run: node tools/check-repo-hygiene.mjs
       - name: Frontend build

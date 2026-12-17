@@ -324,7 +324,19 @@ A third-party skin is **networked local code** (a full Chromium web page + backe
 - **False-positive handling**: verify first, submit second — on a detection, first make sure the machine has the latest Security Intelligence Update ([signature updates](https://www.microsoft.com/en-us/wdsi/defenderupdates)); if detection persists, the file is submitted to the [Microsoft submission portal](https://www.microsoft.com/en-us/wdsi/filesubmission) as "incorrect detection", attaching the affected machine's diagnostic data (`MPSupportFiles.cab`, produced by `mpcmdrun.exe -GetFiles`). Preemptive submissions without a live detection are closed with no action and achieve nothing.
 - **Future plans**: apply for free code signing once the project gains broader community recognition, or purchase a commercial code-signing certificate (e.g. Azure Trusted Signing).
 - **Verifiable builds**: installers are built by the public repository's GitHub Actions workflow (`.github/workflows/release.yml`); every artifact maps to a public commit, so anyone can compare source and binary.
-- Privacy policy: see [PRIVACY.md](PRIVACY.md).
+
+---
+
+## Privacy
+
+The app has **no accounts, no telemetry, no usage analytics, and no ad tracking**, and it never collects or transmits personally identifiable information to any server; configuration, skins, and skin setting values all stay on your machine (see "Runtime Data Locations"; the installed build deletes them on uninstall). The app itself performs only these four kinds of network activity:
+
+1. **Startup update check** (on by default, can be turned off entirely in Settings): queries `api.github.com` for the latest release of this repository. The request carries only a `User-Agent` header (e.g. `Driftlet/1.2.3`, containing the app name and current version) and no user data.
+2. **Installer download** (only after the update check finds a new version and you confirm in the update dialog): fetches the installer from GitHub releases or from the public mirror prefixes listed in the source code, verifying the official SHA-256 throughout.
+3. **Opening links**: only when you click buttons such as "Go to download page", the app opens fixed addresses in your default browser.
+4. **Installer**: when the WebView2 Runtime is missing, the installer downloads its bootstrapper from an official Microsoft link (`go.microsoft.com`).
+
+Beyond these four, the app itself makes no network requests. **Third-party skins** are local code you choose to install: a skin declaring the `network` permission may access the network on its own — including third-party services, potentially with credentials you deliberately entered in that skin's settings (such as an API key). The install wizard lists every permission declaration with risk grading before you confirm. Data handling by third-party skin authors is outside the scope of this section; judge each skin's trustworthiness yourself.
 
 ---
 

@@ -2,7 +2,7 @@
 
 > [中文版](架构与机制总览.md) | English
 
-> This document is for developers taking over or contributing to Driftlet, and aims to be a complete mental model of the project in one read: architecture, runtime mechanisms, design decisions, and incident lessons — nothing held back. **It merges the full content of "Critical Mechanisms (do-not-regress)"** (reorganized by theme into the chapters, each entry keeping its incident rationale and do-not-regress markers); the original `docs/critical-mechanisms.md` remains the authoritative dual-version do-not-regress list — both documents stay in force, and mechanism changes must update both. A coverage map at the end proves nothing was dropped.
+> This document is for developers taking over or contributing to Driftlet, and aims to be a complete mental model of the project in one read: architecture, runtime mechanisms, design decisions, and incident lessons — nothing held back. **The do-not-regress mechanism details stay authoritative in `docs/critical-mechanisms.md`** (the dual-version list whose two versions must always be updated in pairs); this document explains the architecture and the decisions by theme rather than copying those entries verbatim — put incident rationale in Critical Mechanisms, and touch this document only when the architecture itself changes.
 >
 > Prerequisites: working Rust + vanilla JS; Windows desktop concepts (HWND, subclassing, DPI) are explained in place.
 
@@ -24,7 +24,7 @@
 12. Global features (tray / hotkeys / Focus Mode / logging / hot reload / elevation notice)
 13. Testing, real-machine, and release (cargo test / on-machine verification / release process / signing)
 14. Repository discipline (AGENTS.md hard rules / commit & release-notes conventions)
-15. Incident-pattern summary + critical-mechanisms coverage map
+15. Incident-pattern summary
 
 ---
 
@@ -371,7 +371,7 @@ The manager renderer's ~80 MB is the biggest resident block besides skins; the s
 - **Full backend tests**: `cargo test --manifest-path src-tauri/Cargo.toml` (mandatory after changes; currently 174 items — the policy table's three completeness tests, the window-broadcast completeness scan, snapping regressions, package safety, backup rollback, update verification, …; hardware probes are ignored and run manually).
 - **Frontend build**: `npx vite build` (multi-page: index + log).
 - **On-machine verification**: **before every formal release the maintainer personally walks the main paths with the release-candidate installer** — no pass, no release. The manual checklist is not committed: "steps + expectation" entries for new/changed features (⭑ marking historical-incident regression points) go into the corresponding commit message so the next version can reuse them.
-- **The release process**: finalize the release commit and tag on main → push → trigger the Release workflow manually (version gate → frontend build → cargo test → NSIS packaging → SignPath signing (two conditions: public repo + vars.SIGNPATH_ENABLED; unsigned degrades to a plain CI build) → the signed package's SHA-256 written into the run summary) → create the GitHub Release (notes carry the SHA256 line + the signing statement — the in-app updater downloads and verifies exactly that file). Two artifacts ship: the standard installer + an offline variant (a `tauri.offline.conf.json` override embeds the full WebView2 runtime, +~205 MB (210 MB measured), for machines with no network; the update channel only ever uses the standard one). Build the offline variant locally with `npm run build:offline` (orchestrated by tools/build-offline.mjs: preserve any existing standard build → build → rename to the <-offline> suffix → restore — the bundler always writes the standard name first, and "produce-then-rename" would clobber a previously built standard package (learned in the field); the naming rule's single source is tools/rename-offline-installer.mjs, shared with CI). The README dual versions carry the Code signing policy section; `PRIVACY.md` is the bilingual privacy policy (honestly covering the update check's four kinds of network activity + the third-party skin trust boundary).
+- **The release process**: finalize the release commit and tag on main → push → trigger the Release workflow manually (version gate → frontend build → cargo test → NSIS packaging → SignPath signing (two conditions: public repo + vars.SIGNPATH_ENABLED; unsigned degrades to a plain CI build) → the signed package's SHA-256 written into the run summary) → create the GitHub Release (notes carry the SHA256 line + the signing statement — the in-app updater downloads and verifies exactly that file). Two artifacts ship: the standard installer + an offline variant (a `tauri.offline.conf.json` override embeds the full WebView2 runtime, +~205 MB (210 MB measured), for machines with no network; the update channel only ever uses the standard one). Build the offline variant locally with `npm run build:offline` (orchestrated by tools/build-offline.mjs: preserve any existing standard build → build → rename to the <-offline> suffix → restore — the bundler always writes the standard name first, and "produce-then-rename" would clobber a previously built standard package (learned in the field); the naming rule's single source is tools/rename-offline-installer.mjs, shared with CI). The README dual versions carry the Code signing policy section and a Privacy section (honestly covering the update check's four kinds of network activity + the third-party skin trust boundary).
 
 ## 14. Repository discipline (the AGENTS.md hard rules)
 
@@ -386,7 +386,7 @@ The manager renderer's ~80 MB is the biggest resident block besides skins; the s
 
 **Commit conventions**: detailed Chinese conventional style (feat:/fix:/refactor:/chore:/docs:); changes touching critical mechanisms record the incident basis in the commit message or docs/关键机制.md. **Release-notes voice** (bilingual notes written at release time, the English one translated then): no process narration (toolchain names / review flow / bookkeeping numbers); technical details follow the code and docs in this repository; features torn down during development that never shipped are not listed, and in-cycle iterations on unreleased features get no separate notes either (only the final shipped shape is written). Release notes stay concise — user-perceivable changes, not implementation-detail lists.
 
-## 15. Incident-pattern summary + the critical-mechanisms coverage map
+## 15. Incident-pattern summary
 
 ### 15.1 Recurring incident patterns (abstracted lessons)
 
@@ -400,41 +400,6 @@ The manager renderer's ~80 MB is the biggest resident block besides skins; the s
 8. **Safety limits trust measurement, not declarations** — zip sizes are measured by actually extracted bytes; paths by canonicalization; redirects re-checked per hop.
 9. **Anything maintained in two places must be committed in pairs** — the pack-skin mirror, the dual-version docs, the self-maintained NSIS template; each has its own one-time incident lesson.
 10. **Real machines beat reasoning** — edge-snap feel, TrySuspend suspension, the eyedropper, and demotion routes were all "plausible in theory, disproven on hardware"; new mechanisms get verified on real machines before settling.
-
-### 15.2 The critical-mechanisms coverage map (proof nothing was dropped)
-
-All 28 sections of `docs/critical-mechanisms.md` are merged into this document per the map below (when this document is the one revised, the dual-version original is written back in sync):
-
-| Critical-mechanisms section | Merged into |
-|---|---|
-| The frameless mechanism | §7.1 |
-| Pinning to the desktop | §7.2 |
-| The desktop-parent-window approach (evaluated, rejected) | §7.2, last part |
-| Position lock | §7.3 |
-| Skin enter/leave (fade in/out) | §7.13 |
-| Batch concurrent window show (load/unload) | §4 (lock model · in-batch concurrency) |
-| Skin dragging & context menu | §7.4 |
-| Border drag-resize (resizable) | §7.5 |
-| Edge snapping | §7.6 |
-| Click-through | §7.7 |
-| Virtual-display DPI & rasterization scale | §7.8 |
-| The wallpaper layer (removed) | §7.8 |
-| Preview capture | §7.9 |
-| Data flow | §7.11 + §5 (Option resolution) |
-| Custom skin settings | §5 + §6 |
-| The skin backend API (skin_api) | §8 entirely |
-| Stability conventions (Mutex / FFI callbacks) | §8.5 + §4 (lock model) |
-| Skin packages (.dskin) & skin identity | §9 + §5 (identity vs directory) |
-| Double-click install (.dskin association) | §9 |
-| Layout backup (export/import) | §10 |
-| Update check & auto-download | §11 |
-| Development mode (skin hot reload) | §12.5 |
-| Bundled-skins first-install seed | §5, last part |
-| The skin:// protocol | §6 |
-| Tray icons | §7.10 + §4 (vendored patches) |
-| The log window & app_log | §12.4 |
-| The comctl32 v6 manifest for cargo test (build.rs) | §4, last part |
-| Behavioral constraints | §7.12 + §12.7 |
 
 ---
 

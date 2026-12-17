@@ -18,7 +18,7 @@ Driftlet —— Windows 桌面挂件平台（Tauri v2 + WebView2 + 原生 JS 管
 5. **vendored 补丁**：`src-tauri/vendor/` 内的本地补丁以 `NOTE(driftlet)` 标注（tauri-runtime-wry / tray-icon），升级依赖时必须保留，勿直接覆盖。
 6. **行尾**：`.gitattributes` 已定 `* text=auto eol=lf`（`*.ps1` 为 CRLF）。`git status` 出现无内容差异的脏文件时先查行尾。
 7. **生成物**：`dist/`、`node_modules/`、`target/` 不入库；`src-tauri/gen/schemas/` 是知情入库（编辑器补全 capabilities 用），插件/capabilities 变更后随构建 regenerate 一并提交。
-8. **实机测试**：每次正式版发布前由维护者本人用发布候选安装包把主要路径手工完整过一遍，不过不得发布。手工清单不入库——新增/变更功能时把「步骤 + 预期」（历史事故修复加 ⭑ 回归标记）写进对应提交信息，供下版复用；发布流程见 `docs/架构与机制总览.md` §13。
+8. **实机测试**：每次正式版发布前由维护者本人用发布候选安装包把主要路径手工完整过一遍，不过不得发布。发布流程见 `docs/架构与机制总览.md` §13。
 
 ## 提交与文档
 

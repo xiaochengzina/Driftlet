@@ -4,7 +4,7 @@ name: Release
 # main 线上（不再有独立的开发仓库），触发方式与产物口径见下。
 #
 # 触发方式：仅手动（workflow_dispatch）。流程：
-#   1. 四处版本号一致性闸门（AGENTS.md 硬性约定 #3）
+#   1. 仓库卫生闸门（版本号四处一致 + i18n + 双版文档，同 ci.yml 一份脚本）
 #   2. 前端构建 + 后端测试 + tauri build 出 NSIS 安装包 ×2（标准版 + 离线版
 #      ——离线版经 tauri.offline.conf.json 覆盖内嵌 WebView2 完整运行时，
 #      面向无网络机器；应用内更新仍只下载标准版）
@@ -54,34 +54,18 @@ jobs:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Version consistency gate (package.json / package-lock.json / tauri.conf.json / Cargo.toml)
+      - name: Repo hygiene gate (version numbers / i18n / dual-version docs)
         shell: pwsh
         id: version
-        # 用 node 解析 JSON：pwsh 的 ConvertFrom-Json 对 package-lock.json 里
-        # packages 的空字符串键（""）会直接报错（真机实测）。脚本先落临时文件
-        # 再执行，避免 YAML→pwsh→node 三层引号转义。
+        # 版本号一致性交给 tools/check-repo-hygiene.mjs 一处裁决——CI 与本地同一份
+        # 实现，不再在这里重写一遍五处对表。随后把版本号喂给后续步骤。
+        # 读版本用 node 而非 ConvertFrom-Json：package-lock.json 的空字符串键（""）
+        # 会让 pwsh 解析直接报错（真机实测）。
         run: |
-          @'
-          const fs = require('fs');
-          const pkg  = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
-          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
-          const conf = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8')).version;
-          const m = fs.readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version = "(.+)"$/m);
-          const versions = {
-            'package.json': pkg,
-            'package-lock.json': lock.version,
-            'package-lock.json packages[""]': lock.packages[''].version,
-            'tauri.conf.json': conf,
-            'Cargo.toml': m && m[1],
-          };
-          for (const [k, v] of Object.entries(versions)) console.log(`${k}: ${v}`);
-          if (new Set(Object.values(versions)).size !== 1) {
-            console.error('version mismatch');
-            process.exit(1);
-          }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${pkg}\n`);
-          '@ | Out-File -Encoding utf8 "$env:TEMP\driftlet-version-gate.js"
-          node "$env:TEMP\driftlet-version-gate.js"
+          node tools/check-repo-hygiene.mjs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $v = node -p "require('./package.json').version"
+          "version=$v" | Out-File -Append -Encoding ascii $env:GITHUB_OUTPUT
 
       - name: Frontend build
         run: npm ci && npm run build
