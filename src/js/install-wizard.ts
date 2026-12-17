@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * install-wizard.js — .dskin 双击安装的引导页
+ * install-wizard.ts — .dskin 双击安装的引导页
  *
  * 全窗覆盖层（盖住管理器界面与标题栏），状态机四态：
  *   检查中 → 确认 → 安装中 → 完成 / 失败
@@ -11,32 +11,27 @@ import { t } from './i18n';
 import { esc, dispName, dispDesc, $, $button } from './dom';
 import { renderPermsHTML } from './perms';
 
+/**
+ * 引导页销毁回调：安装成功过则带上 skinId，否则为 null。
+ * 刻意标可选——构造允许 `new InstallWizard()`，缺省走空实现。
+ */
+export type WizardClose = (result: { skinId: string } | null) => void;
+
 export default class InstallWizard {
-  /** @type {(result: { skinId: string | null }) => void} */
-  onClose = () => {};
-  /** @type {HTMLElement | null} */
-  overlay = null;
-  /** @type {string | null} */
-  installedSkinId = null;
-  /** @type {boolean} */
-  busy;
-  /** @type {number} */
-  _gen;
-  /**
-   * @param {{ onClose?: (result: { skinId: string } | null) => void }} [callbacks]
-   *   onClose 在引导页销毁时调用；安装成功过则带上 skinId，否则为 null。
-   *   刻意标可选——构造允许 `new InstallWizard()`，缺省走空实现。
-   */
-  constructor({ onClose } = {}) {
+  onClose: WizardClose = () => {};
+  overlay: HTMLElement | null = null;
+  installedSkinId: string | null = null;
+  /** 安装进行中，禁止关闭 */
+  busy = false;
+  /** 代际计数：防止上一次异步流程的结果落进新向导 */
+  _gen = 0;
+
+  constructor({ onClose }: { onClose?: WizardClose } = {}) {
     this.onClose = onClose || (() => {});
-    this.overlay = null;
-    this.installedSkinId = null;
-    this.busy = false; // 安装进行中，禁止关闭
-    this._gen = 0; // 代际计数：防止上一次异步流程的结果落进新向导
   }
 
   /** 打开引导页。已打开时直接换包重新检查（不排队）。 */
-  open(packagePath) {
+  open(packagePath: string): void {
     this._gen++;
     this.close(true);
     this.busy = false; // 旧流程已被代际计数作废，busy 不带到新向导
@@ -61,7 +56,7 @@ export default class InstallWizard {
   }
 
   /** 关闭并销毁。安装进行中（busy）忽略关闭请求。 */
-  close(silent = false) {
+  close(silent = false): void {
     if (!this.overlay) return;
     if (this.busy && !silent) return;
     this.overlay.remove();
@@ -74,12 +69,12 @@ export default class InstallWizard {
     }
   }
 
-  get body() {
+  get body(): HTMLElement | null {
     return (this.overlay ? $('#wizard-body', this.overlay) : null);
   }
 
   // ── 状态 1：检查中 ──
-  async _inspect(packagePath) {
+  async _inspect(packagePath: string): Promise<void> {
     const gen = this._gen;
     const fileName = packagePath.split(/[\\/]/).pop();
     this._renderStatus(t('wizard.checking'), fileName);
@@ -95,8 +90,8 @@ export default class InstallWizard {
   }
 
   // ── 状态 2：确认 ──
-  _renderConfirm(info, packagePath) {
-    const versionText = (v) => v ? `v${esc(v)}` : t('common.noVersion');
+  _renderConfirm(info: PackageInfo, packagePath: string): void {
+    const versionText = (v?: string | null) => v ? `v${esc(v)}` : t('common.noVersion');
     let heading, statusLine, action, danger = false;
     switch (info.status) {
       case 'update':
@@ -152,11 +147,11 @@ export default class InstallWizard {
     $('[data-act="go"]', this.body).onclick = () => this._install(packagePath, info);
   }
 
-  // 权限声明列表的渲染已收编为 src/js/perms.js 单一口源
+  // 权限声明列表的渲染已收编为 src/js/perms.ts 单一口源
   // （引导页与配置页权限分区共用 renderPermsHTML）。
 
   // ── 状态 3：安装中 ──
-  async _install(packagePath, info) {
+  async _install(packagePath: string, info: PackageInfo): Promise<void> {
     const gen = this._gen;
     this.busy = true;
     this._renderStatus(t('wizard.installing'), dispName(info));
@@ -181,7 +176,7 @@ export default class InstallWizard {
   }
 
   // ── 状态 4：完成 ──
-  _renderDone(info) {
+  _renderDone(info: PackageInfo): void {
     this.body.innerHTML = `
       <div class="wizard-card">
         <div class="wizard-result-icon success">
@@ -219,7 +214,7 @@ export default class InstallWizard {
   }
 
   // ── 失败态（检查 / 安装 / 加载共用）──
-  _renderFailure(title, err) {
+  _renderFailure(title: string, err: unknown): void {
     if (!this.overlay) return;
     this.body.innerHTML = `
       <div class="wizard-card">
@@ -235,7 +230,7 @@ export default class InstallWizard {
     $('[data-act="close"]', this.body).onclick = () => this.close();
   }
 
-  _renderStatus(text, sub) {
+  _renderStatus(text: string, sub?: string): void {
     if (!this.overlay) return;
     this.body.innerHTML = `
       <div class="wizard-status">
