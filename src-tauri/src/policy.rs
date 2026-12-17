@@ -174,6 +174,8 @@ pub const COMMAND_POLICIES: &[(&str, Gate)] = &[
     ("list_system_fonts", Gate::ManagerOnly),
     // GPU 适配器枚举：管理器 gpu_adapter 控件的数据源（只读系统信息，无写面）
     ("list_gpu_adapters", Gate::ManagerOnly),
+    // 打印机枚举：管理器 printer 控件的数据源（同 GPU 适配器，只读、只给管理器）
+    ("list_printers", Gate::ManagerOnly),
     ("capture_skin_preview", Gate::ManagerOnly),
     ("take_pending_package_install", Gate::ManagerOnly),
     ("take_pending_open_config", Gate::ManagerOnly),
@@ -388,7 +390,7 @@ mod tests {
     fn gate_distribution_snapshot() {
         let count =
             |pred: fn(&Gate) -> bool| COMMAND_POLICIES.iter().filter(|(_, g)| pred(g)).count();
-        assert_eq!(count(|g| matches!(g, Gate::ManagerOnly)), 72);
+        assert_eq!(count(|g| matches!(g, Gate::ManagerOnly)), 73);
         assert_eq!(count(|g| matches!(g, Gate::LogWindow)), 2);
         assert_eq!(count(|g| matches!(g, Gate::Ungated)), 2);
         assert_eq!(count(|g| matches!(g, Gate::SkinLabel)), 4);
@@ -396,6 +398,6 @@ mod tests {
         assert_eq!(count(|g| matches!(g, Gate::ControlTarget)), 7);
         assert_eq!(count(|g| matches!(g, Gate::AnyPerm)), 1);
         assert_eq!(count(|g| matches!(g, Gate::Perm(_))), 39);
-        assert_eq!(COMMAND_POLICIES.len(), 135);
+        assert_eq!(COMMAND_POLICIES.len(), 136);
     }
 }

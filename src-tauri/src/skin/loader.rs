@@ -332,7 +332,8 @@ fn type_fallback(def: &crate::skin::types::SkinSettingDef) -> serde_json::Value 
         | SkinSettingKind::Font
         | SkinSettingKind::File
         | SkinSettingKind::Directory
-        | SkinSettingKind::GpuAdapter => Value::from(""),
+        | SkinSettingKind::GpuAdapter
+        | SkinSettingKind::Printer => Value::from(""),
         SkinSettingKind::Select | SkinSettingKind::Radio => def
             .options
             .first()
@@ -368,7 +369,8 @@ fn setting_value_matches(kind: SkinSettingKind, v: &serde_json::Value) -> bool {
         | SkinSettingKind::Font
         | SkinSettingKind::File
         | SkinSettingKind::Directory
-        | SkinSettingKind::GpuAdapter => v.is_string(),
+        | SkinSettingKind::GpuAdapter
+        | SkinSettingKind::Printer => v.is_string(),
         SkinSettingKind::MultiSelect
         | SkinSettingKind::TaskList
         | SkinSettingKind::TodoList

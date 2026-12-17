@@ -67,9 +67,9 @@
 | `app.js` | Main entry: startup sequence, nav rail/sidebar skeleton, routing (skin library / editor / panels) |
 | `api.js` | Tauri IPC wrapper (thin invoke layer + event listen helpers) |
 | `dom.js` | Shared DOM widgets: `esc`/`escAttr` (HTML escaping), `confirmDialog` (Esc/mask close, initial focus on Cancel, danger red vs primary blue), `bindEsc`, `closeOnMaskClick`, `bindHotkeyCapture`, `dispName` |
-| `i18n.js` | UI language zh-CN/en: flat dotted-key dictionaries (400 keys per language, strictly symmetric), `t(key, params)` placeholder substitution (**no escaping** — callers `esc()` first in HTML contexts), `initI18n` reads the backend at startup, `applyLang` persists and repaints |
+| `i18n.js` | UI language zh-CN/en: flat dotted-key dictionaries (404 keys per language, strictly symmetric), `t(key, params)` placeholder substitution (**no escaping** — callers `esc()` first in HTML contexts), `initI18n` reads the backend at startup, `applyLang` persists and repaints |
 | `skin-list.js` | Skin library list (group folding, three badge states hidden/loaded/unloaded, previews, placeholder icons) |
-| `skin-editor.js` | Skin editor: "Window" tab + "Skin Settings" tab (23 control types rendered by `renderCustomSettings`/`bindCustomSettings`) + actions area; all real-time sync listeners converge here |
+| `skin-editor.js` | Skin editor: "Window" tab + "Skin Settings" tab (24 control types rendered by `renderCustomSettings`/`bindCustomSettings`) + actions area; all real-time sync listeners converge here |
 | `layouts.js` | Layout-preset panel (save/apply/overwrite/rename/delete; overwrite has a confirm dialog) |
 | `settings.js` | Settings panel (General/Advanced tabs: theme, language, autostart, hot reload, update settings, log entry, …) |
 | `install-wizard.js` | .dskin install wizard (four states: checking → confirm → installing → done/failed; a `_gen` generation counter obsoletes stale async results) |
@@ -80,7 +80,7 @@
 | `toast.js` | Global singleton toast (a new one replaces the old, fades out upward — don't appendChild your own) |
 | `log.js` | Log-window page (listen before pull, seq-based incremental merge, per-skin filtering) |
 
-**i18n discipline**: all UI copy goes through the `t()` dictionaries (same keys in both languages); skin schema copy (label/description/group/options) is author-provided and bypasses this module. **Key counts must stay symmetric** (currently 400 = 400).
+**i18n discipline**: all UI copy goes through the `t()` dictionaries (same keys in both languages); skin schema copy (label/description/group/options) is author-provided and bypasses this module. **Key counts must stay symmetric** (currently 404 = 404).
 
 **Theming**: CSS variables hang on `:root` (light is the default) and `:root[data-theme="dark"]`; theme option buttons carry their own `data-theme` attribute for JS. The manager's first-frame theme is guaranteed by creation-time baking (`index.html?theme=…`), `theme-boot.js` landing it synchronously before first paint, and a matching window/WebView2 background — no light flash on dark-theme reopen (details in critical-mechanisms).
 
@@ -98,7 +98,7 @@
 | `window/snap.rs` | Edge snapping (in-place RECT rewrite in WM_MOVING; threshold/candidates/raw-trajectory) |
 | `window/recovery.rs` | Renderer crash/hang self-healing (`ProcessFailed` event → rate-limited auto `Reload`; do-not-regress rules in critical-mechanisms) |
 | `desktop.rs` | Pin-to-desktop pinner (250 ms z-order adjacency watchdog — deliberately no helper window, no state machine) |
-| `skin/types.rs` | Strong types: SkinManifest / SkinSettingKind (23 controls) / SkinRuntimeConfig / AppConfig |
+| `skin/types.rs` | Runtime strong types (SkinRuntimeConfig / AppConfig); the manifest side (SkinManifest / SkinSettingKind, 24 controls) moved up into `tools/skin-schema` and is re-exported here so existing paths keep working |
 | `skin/loader.rs` | Skin-directory scan, skin.json validation, window-defaults normalization |
 | `skin/config.rs` | config.json IO (load-time normalization, atomic save_config, orphan pruning) |
 | `skin/settings.rs` | Per-skin settings.json (user overrides) IO |
@@ -133,7 +133,7 @@
 
 - Top level: `id` (kebab-case; required for packaged distribution; folder-drop installs fall back to a slugified folder name), `name_zh`/`name_en`, `version`, `author`, `description_zh/en`, `entry` (default index.html; rejects `../\\/:`; an http(s) URL = a web skin), `permissions` (13 kinds, §8), `min_host_version` (install-time warning, never blocks), `refresh_seconds` (web skins only, ≤24 h).
 - `window` defaults: width/height (300/200, clamped 1..10000), transparent (true), always_on_top/on_desktop (false/true), resizable, zoom (1.0∈[0.5,2.0]), opacity (1.0∈[0.1,1.0]), edge_snap/snap_gap (a skin may declare factory snapping; ≤200 px normalized).
-- `settings[]`: 23 control types (boolean/number/stepper/text/longtext/time/date/palette/select/multiselect/radio/weekdays/font/slider/timerange/tasklist/todolist/datetime/password/datetasklist/file/directory/gpu_adapter) + group + description. **A new control type must be synced to four places**: `types.rs` (SkinSettingKind), the loader validation, `skin-editor.js` render/bind, and skin-schema (shared by pack-skin and the host; plus docs and controls-demo).
+- `settings[]`: 24 control types (boolean/number/stepper/text/longtext/time/date/palette/select/multiselect/radio/weekdays/font/slider/timerange/tasklist/todolist/datetime/password/datetasklist/file/directory/gpu_adapter/printer) + group + description. **A new control type must be synced to four places**: `types.rs` (SkinSettingKind), the loader validation, `skin-editor.js` render/bind, and skin-schema (shared by pack-skin and the host; plus docs and controls-demo).
 - **Symmetric copy-field naming + legacy-key aliases (do not regress)**: `name_zh/name_en`, `label_zh/label_en`, `group_zh/group_en` come in pairs; legacy unsuffixed keys (name/label/group/description) remain accepted via serde aliases. Display fallback = UI language first, the other language when missing (no bilingual switch — removed).
 
 **Load-time validation & normalization** (loader.rs): skin.json ≤1 MB; id blacklists Windows reserved device names (con/prn/aux/nul/com1-9/lpt1-9, judged by base name); **window defaults are normalized at load** (width/height clamp, opacity fallback, zoom clamp, refresh ≤24 h — `opacity:0 + always-on-top + a giant size` makes an invisible topmost click-eating full-screen window, and the wizard never shows window defaults, so load must enforce it).

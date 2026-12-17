@@ -348,6 +348,10 @@ const API = {
     return invoke('list_gpu_adapters');
   },
 
+  listPrinters() {
+    return invoke('list_printers');
+  },
+
   openSkinFolder(skinId) {
     return invoke('open_skin_folder', { skinId });
   },

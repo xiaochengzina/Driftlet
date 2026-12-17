@@ -4,8 +4,8 @@
   "name_en": "Controls Demo",
   "version": "1.0.2",
   "author": "Driftlet",
-  "description_zh": "演示全部 23 种设置控件；皮肤界面语言跟随管理器自动切换",
-  "description_en": "Demo of all 23 settings controls; the skin UI language follows the manager automatically",
+  "description_zh": "演示全部 24 种设置控件；皮肤界面语言跟随管理器自动切换",
+  "description_en": "Demo of all 24 settings controls; the skin UI language follows the manager automatically",
   "entry": "index.html",
   "window": {
     "width": 340,
@@ -53,6 +53,7 @@
     { "key": "refresh_sec", "type": "stepper", "label_zh": "数字步进", "label_en": "Stepper", "group_zh": "外观", "group_en": "Appearance", "description_zh": "−/＋ 按 step 增减；驱动标题栏秒表的跳动间隔（秒）", "description_en": "−/+ buttons step the value; drives the app bar ticker's interval (seconds)", "default": 5, "min": 1, "max": 60, "step": 1 },
     { "key": "font_family", "type": "font", "label_zh": "字体选择", "label_en": "Font", "group_zh": "外观", "group_en": "Appearance", "description_zh": "从系统已安装的字体中选择，应用到皮肤文字", "description_en": "Pick from installed system fonts, applied to the skin text", "default": "" },
 
+    { "key": "printer", "type": "printer", "label_zh": "打印机选择器", "label_en": "Printer Picker", "group_zh": "路径", "group_en": "Paths", "description_zh": "管理器运行时枚举本机打印机生成下拉项（名称 + 默认/脱机标签）；值 = 打印机名，可直接传给 skin_print 的 printer 入参，空串 = 系统默认", "description_en": "The manager enumerates the machine's printers at render time (name + default/offline tag); the value is the printer name, pass it straight to skin_print's printer argument; empty = system default" },
     { "key": "bg_image", "type": "file", "label_zh": "文件选择器", "label_en": "File Picker", "group_zh": "路径", "group_en": "Paths", "description_zh": "管理器弹系统对话框选一个文件，值是绝对路径（限图片扩展名）；皮肤可配合 file_system 权限的 __fs__ 端点直接引用", "description_en": "Picks one file via the manager-hosted system dialog; the value is an absolute path (image extensions only here). Combine with the file_system permission's __fs__ endpoint to reference it in the page", "filters": ["png", "jpg", "jpeg", "webp"] },
     { "key": "data_dir", "type": "directory", "label_zh": "文件夹选择器", "label_en": "Folder Picker", "group_zh": "路径", "group_en": "Paths", "description_zh": "选一个文件夹，值是绝对路径；空串 = 未选", "description_en": "Pick a folder; the value is an absolute path. Empty string = not set" },
     { "key": "gpu", "type": "gpu_adapter", "label_zh": "GPU 适配器选择器", "label_en": "GPU Adapter Picker", "group_zh": "路径", "group_en": "Paths", "description_zh": "管理器运行时枚举本机 GPU 生成下拉项（型号名 + 核显/独显标签）；值 = LUID，空串 = 首项（自动）", "description_en": "The manager enumerates the machine's GPUs at render time to build the dropdown (model name + integrated/discrete tag); the value is the LUID, empty = first (auto)" },

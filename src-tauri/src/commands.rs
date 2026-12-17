@@ -1227,6 +1227,12 @@ pub(crate) fn validate_custom_setting(
             let s = require_str(def, value, Key::WhatText, lang)?;
             Ok(Value::String(s.chars().take(64).collect()))
         }
+        SkinSettingKind::Printer => {
+            // 打印机名字符串：只验类型与长度（机器被删/改名由 skin_print 回报
+            // printer_unavailable 兜底，不在这里拦）
+            let s = require_str(def, value, Key::WhatText, lang)?;
+            Ok(Value::String(s.chars().take(256).collect()))
+        }
         SkinSettingKind::Palette => {
             // 调色板带透明度调整：#rrggbb（视为不透明）或 #rrggbbaa
             let s = require_str(def, value, Key::WhatColor, lang)?;
@@ -3776,6 +3782,127 @@ pub fn list_gpu_adapters(window: tauri::WebviewWindow) -> Result<Vec<GpuAdapterI
             usage: g.usage,
         })
         .collect())
+}
+
+// ─── Printers ───
+
+/// 本机打印机清单，供管理器的 `printer` 设置控件生成下拉项。
+///
+/// 与 `gpu_adapter` 的差别是刻意的：GPU 存 LUID（名称可重复、驱动更新会变），
+/// 打印机**直接存名字**——打印机名本身就是用户看得懂、且 `skin_print` 的
+/// `printer` 入参直接吃的标识，没有第二个稳定 id 可存。删机/改名后皮肤手里
+/// 的旧名字传给 `skin_print` 会回报 `printer_unavailable`（不会静默换机），
+/// 配置页则把当前值原样保留成一项，防显示跳变。
+#[derive(serde::Serialize)]
+pub struct PrinterItem {
+    pub name: String,
+    pub driver: String,
+    pub port: String,
+    pub is_default: bool,
+    pub offline: bool,
+}
+
+#[tauri::command]
+pub fn list_printers(window: tauri::WebviewWindow) -> Result<Vec<PrinterItem>, String> {
+    require_manager(&window)?;
+    Ok(enum_printers())
+}
+
+/// winspool 的两趟调用：第一趟只为探所需字节数（返回 FALSE + 需要的字节数是
+/// 预期路径），第二趟真取。任何失败都归空清单——配置页宁可少几项，也不能因为
+/// 枚举失败而打不开。默认机名另走 `GetDefaultPrinterW`，同样是两趟。
+#[cfg(target_os = "windows")]
+fn enum_printers() -> Vec<PrinterItem> {
+    use std::mem;
+    use windows::Win32::Graphics::Printing::{
+        EnumPrintersW, GetDefaultPrinterW, PRINTER_ATTRIBUTE_DEFAULT,
+        PRINTER_ATTRIBUTE_WORK_OFFLINE, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL,
+        PRINTER_INFO_2W,
+    };
+
+    /// 读到 NUL 为止（上限兜底，防坏驱动给出不终止的缓冲区）
+    unsafe fn wide(p: *const u16) -> String {
+        if p.is_null() {
+            return String::new();
+        }
+        let mut n = 0usize;
+        while n < 4096 && *p.add(n) != 0 {
+            n += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
+    }
+
+    let flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
+    let mut needed: u32 = 0;
+    let mut returned: u32 = 0;
+
+    // 第一趟：空缓冲探尺寸
+    unsafe {
+        let _ = EnumPrintersW(
+            flags,
+            windows::core::PCWSTR(std::ptr::null()),
+            2,
+            None,
+            &mut needed,
+            &mut returned,
+        );
+    }
+    if needed == 0 {
+        return Vec::new();
+    }
+
+    let mut buf = vec![0u8; needed as usize];
+    let ok = unsafe {
+        EnumPrintersW(
+            flags,
+            windows::core::PCWSTR(std::ptr::null()),
+            2,
+            Some(&mut buf),
+            &mut needed,
+            &mut returned,
+        )
+    };
+    if ok.is_err() || returned == 0 {
+        return Vec::new();
+    }
+
+    // 默认机名（同样两趟；取不到就都不标默认，下拉仍可用）
+    let mut def_len: u32 = 0;
+    // 第一趟必返 FALSE（缓冲区不够），只取 def_len
+    let _ = unsafe { GetDefaultPrinterW(None, &mut def_len) };
+    let mut default_name = String::new();
+    if def_len > 1 {
+        let mut w = vec![0u16; def_len as usize];
+        let got =
+            unsafe { GetDefaultPrinterW(Some(windows::core::PWSTR(w.as_mut_ptr())), &mut def_len) };
+        if got.as_bool() {
+            default_name = unsafe { wide(w.as_ptr()) };
+        }
+    }
+
+    let items = buf.as_ptr() as *const PRINTER_INFO_2W;
+    let mut out = Vec::with_capacity(returned as usize);
+    for i in 0..returned as usize {
+        // 对齐检查：level 2 数组按结构体对齐排布，winspool 保证这一点；
+        // 万一驱动返回畸形缓冲，宁可跳过也不越界读
+        let p = unsafe { items.add(i) };
+        if !(p as usize).is_multiple_of(mem::align_of::<PRINTER_INFO_2W>()) {
+            continue;
+        }
+        let info = unsafe { &*p };
+        let name = unsafe { wide(info.pPrinterName.0 as *const u16) };
+        if name.is_empty() {
+            continue;
+        }
+        out.push(PrinterItem {
+            is_default: name == default_name || (info.Attributes & PRINTER_ATTRIBUTE_DEFAULT) != 0,
+            offline: (info.Attributes & PRINTER_ATTRIBUTE_WORK_OFFLINE) != 0,
+            name,
+            driver: unsafe { wide(info.pDriverName.0 as *const u16) },
+            port: unsafe { wide(info.pPortName.0 as *const u16) },
+        });
+    }
+    out
 }
 
 #[cfg(target_os = "windows")]

@@ -578,6 +578,7 @@ pub fn run() {
             commands::open_skin_folder,
             commands::list_system_fonts,
             commands::list_gpu_adapters,
+            commands::list_printers,
             commands::capture_skin_preview,
             commands::take_pending_package_install,
             commands::take_pending_open_config,

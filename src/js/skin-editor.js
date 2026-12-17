@@ -139,6 +139,19 @@ export default class SkinEditor {
     } else {
       this.gpuAdapters = null;
     }
+    // printer 控件需要本机打印机清单（同 GPU 模式：代际校验防旧代际覆盖）
+    if (schema.some(d => d.type === 'printer')) {
+      try {
+        const printers = await API.listPrinters();
+        if (gen !== this._gen) return;
+        this.printers = printers;
+      } catch {
+        if (gen !== this._gen) return;
+        this.printers = [];
+      }
+    } else {
+      this.printers = null;
+    }
     this.render(skinChanged);
 
     // Listen for position updates when the user drags the skin window.
@@ -939,6 +952,33 @@ export default class SkinEditor {
               <option value="" ${current ? '' : 'selected'}>${t('editor.gpuAuto')}</option>
               ${opts.map(g =>
                 `<option value="${escAttr(g.luid)}" ${g.luid === current ? 'selected' : ''}>${esc(g.name)}${g.gpu_type ? `（${esc(typeTag(g))}）` : ''}</option>`
+              ).join('')}
+            </select></div>`;
+          break;
+        }
+        case 'printer': {
+          // 同 gpu_adapter 模式：管理器运行时枚举本机打印机生成下拉项，但**值存打印
+          // 机名**（不是 id）——名字就是 skin_print 的 printer 入参，用户也看得懂。
+          // 空值 = 不指名、走系统默认。当前值不在清单里（机器被删/改名）时原样保留
+          // 成一项，防下拉跳回默认；皮肤拿它去印会得到 printer_unavailable
+          const printers = this.printers || [];
+          const current = String(value || '');
+          const opts = current && !printers.some(p => p.name === current)
+            ? [{ name: current, driver: '', port: '', is_default: false, offline: false, gone: true }, ...printers]
+            : printers;
+          const tag = (p) => {
+            const bits = [];
+            if (p.gone) bits.push(t('editor.printerGone'));
+            if (p.is_default) bits.push(t('editor.printerDefault'));
+            if (p.offline) bits.push(t('editor.printerOffline'));
+            if (!bits.length && p.driver) bits.push(`${p.driver} · ${p.port}`);
+            return bits.length ? `（${bits.join(' · ')}）` : '';
+          };
+          row = `<div class="form-row">${labelCell}
+            <select class="cfg-custom cfg-select" data-key="${key}" data-type="printer">
+              <option value="" ${current ? '' : 'selected'}>${t('editor.printerSystem')}</option>
+              ${opts.map(p =>
+                `<option value="${escAttr(p.name)}" ${p.name === current ? 'selected' : ''}>${esc(p.name)}${esc(tag(p))}</option>`
               ).join('')}
             </select></div>`;
           break;

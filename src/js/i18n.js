@@ -387,6 +387,10 @@ const MESSAGES = {
     'editor.gpuStale': '已失效的适配器（{luid}）',
     'editor.gpuDiscrete': '独立显卡',
     'editor.gpuIntegrated': '核显',
+    'editor.printerSystem': '系统默认打印机',
+    'editor.printerDefault': '默认',
+    'editor.printerOffline': '脱机',
+    'editor.printerGone': '已不在本机清单',
     'editor.stepDecrease': '减小',
     'editor.stepIncrease': '增大',
 
@@ -815,6 +819,10 @@ const MESSAGES = {
     'editor.gpuStale': 'Unavailable adapter ({luid})',
     'editor.gpuDiscrete': 'Discrete',
     'editor.gpuIntegrated': 'Integrated',
+    'editor.printerSystem': 'System default printer',
+    'editor.printerDefault': 'default',
+    'editor.printerOffline': 'offline',
+    'editor.printerGone': 'no longer installed',
     'editor.stepDecrease': 'Decrease',
     'editor.stepIncrease': 'Increase',
 

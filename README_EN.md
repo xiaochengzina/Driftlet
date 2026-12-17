@@ -25,7 +25,7 @@ A Windows desktop skin manager built with Tauri 2 + Vite / vanilla JavaScript. I
 |:---:|
 | ![Install wizard](docs/screenshots/en-07-install-wizard.png) |
 
-- Custom skin settings: declare config items in `skin.json` (23 control types + groups + descriptions); the config panel is generated automatically
+- Custom skin settings: declare config items in `skin.json` (24 control types + groups + descriptions); the config panel is generated automatically
 - Adjust a skin's opacity, position, size, and zoom (the "Window" tab can enable resize-by-dragging: shows a frame hint, drag edges/corners to resize directly; zoom scales the whole window and its content from 50%–200%)
 - Always on top / pin to desktop (mutually exclusive, pin to desktop by default), disable dragging
 - Click-through (per-skin toggle on the "Window" tab, off by default): clicks and scrolls pass through to the window or desktop below — combined with pin-to-desktop the skin becomes a pure display widget
@@ -283,7 +283,7 @@ document.addEventListener('desk-setting-changed', (e) => {
 });
 ```
 
-Reference example: `demos/controls-demo` (demo of all 23 control types; the UI language follows the manager).
+Reference example: `demos/controls-demo` (demo of all 24 control types; the UI language follows the manager).
 
 ### Installing Skins
 

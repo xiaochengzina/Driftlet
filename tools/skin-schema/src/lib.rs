@@ -165,6 +165,9 @@ pub enum SkinSettingKind {
     #[serde(rename = "gpu_adapter")]
     // 显式 rename：lowercase 规则会生成 gpuadapter，保留下划线名
     GpuAdapter,
+    /// 打印机选择器（管理器运行时枚举本机打印机生成下拉项），
+    /// 值 = 打印机名（与 skin_print 的 `printer` 入参同形），空串 = 系统默认
+    Printer,
 }
 
 /// A custom setting declared by the skin author in skin.json "settings".
