@@ -1,65 +1,61 @@
-// @ts-check
 /**
- * skin-list.js — 皮肤列表组件
+ * skin-list.ts — 皮肤列表组件
  */
 import API from './api';
 import showToast from './toast';
 import { t } from './i18n';
+import type { MessageKey } from './i18n';
+import type { ToastType } from './toast';
 import { esc, escAttr, dispName, skinStatus, confirmDialog, bindEsc, closeOnMaskClick, $, $$, $button, $input, closestEl, elOf } from './dom';
 
+/** 组 ⋯ 菜单里的批量动作（菜单项 data-act 与目标态判定的取值域） */
+type GroupBatchAction = 'load' | 'unload' | 'hide' | 'show';
+const BATCH_ACTIONS: GroupBatchAction[] = ['load', 'unload', 'hide', 'show'];
+const BATCH_KEYS: Record<GroupBatchAction, MessageKey> = {
+  load: 'list.batchLoaded', unload: 'list.batchUnloaded',
+  hide: 'list.batchHidden', show: 'list.batchShown',
+};
+
 export default class SkinList {
-  /** @type {HTMLElement} */
-  container;
-  /** @type {((id: string) => void) | undefined} */
-  onSelect = undefined;
-  /** @type {SkinInfo[]} */
-  skins;
-  /** @type {string | null} */
-  selectedId = null;
-  /** @type {string} */
-  query;
-  /** @type {Map<string, number>} */
-  previewVersions;
-  /** @type {Map<string, string>} */
-  _lastVersions;
-  /** @type {SkinGroup[]} */
-  groups;
-  /** @type {Record<string, string>} */
-  groupMap;
-  /** @type {HTMLElement | null} */
-  _groupMenuEl = null;
-  /** @type {HTMLElement | null} */
-  _groupEditorEl = null;
-  /** @type {number} */
-  _refreshGen;
-  /** @type {(() => void) | null} */
-  _groupEditorUnbind = null;
+  container: HTMLElement;
   /**
-   * @param {HTMLElement} container
-   * @param {{ onSelect?: (id: string) => void }} [opts] 点卡片选中时的回调（app.js 用于同步徽标）
+   * 点卡片选中时的回调（app.ts 用于同步徽标）。删除当前选中的皮肤时会
+   * 带 null（清空选中），所以签名必须含 null——原先 JSDoc 只写了 string。
    */
-  constructor(container, { onSelect } = {}) {
+  onSelect: ((id: string | null) => void) | undefined;
+  skins: SkinInfo[] = [];
+  selectedId: string | null = null;
+  /**
+   * 搜索查询词：在实例上常驻——外壳语言重绘只换容器与输入框，
+   * app.ts bindSearch 重绑时从这里回填，查询不丢
+   */
+  query = '';
+  /**
+   * 预览图 URL 的缓存戳：值不变则 WebView2 直接命中缓存，避免每次
+   * render 全量重解码；重新截取或皮肤版本更新时才 bump。
+   */
+  previewVersions = new Map<string, number>();
+  _lastVersions = new Map<string, string | null>();
+  /**
+   * 皮肤分组：groups = [{id,name,collapsed}]（数组序 = 显示顺序）；
+   * groupMap = {皮肤id: 组id}。app.ts 启动时从 config.json 读入经
+   * setGroups 下发；任何组操作经 _commitGroups 整体回写持久化。
+   * 「未分组」是内置虚拟组（不落盘、不可删、恒在末尾）。
+   * 组的改名/成员增删统一走「分组编辑」对话框（openGroupEditor），
+   * 新建与编辑同一个入口
+   */
+  groups: SkinGroup[] = [];
+  groupMap: Record<string, string> = {};
+  /** 开着的组 ⋯ 菜单（body 级浮层） */
+  _groupMenuEl: HTMLElement | null = null;
+  /** 开着的分组编辑对话框（body 级浮层） */
+  _groupEditorEl: HTMLElement | null = null;
+  _refreshGen = 0;
+  _groupEditorUnbind: (() => void) | null = null;
+
+  constructor(container: HTMLElement, { onSelect }: { onSelect?: (id: string | null) => void } = {}) {
     this.container = container;
     this.onSelect = onSelect;
-    this.skins = [];
-    this.selectedId = null;
-    // 搜索查询词：在实例上常驻——外壳语言重绘只换容器与输入框，
-    // app.js bindSearch 重绑时从这里回填，查询不丢
-    this.query = '';
-    // 预览图 URL 的缓存戳：值不变则 WebView2 直接命中缓存，避免每次
-    // render 全量重解码；重新截取或皮肤版本更新时才 bump。
-    this.previewVersions = new Map();
-    this._lastVersions = new Map();
-    // 皮肤分组：groups = [{id,name,collapsed}]（数组序 = 显示顺序）；
-    // groupMap = {皮肤id: 组id}。app.js 启动时从 config.json 读入经
-    // setGroups 下发；任何组操作经 _commitGroups 整体回写持久化。
-    // 「未分组」是内置虚拟组（不落盘、不可删、恒在末尾）。
-    // 组的改名/成员增删统一走「分组编辑」对话框（openGroupEditor），
-    // 新建与编辑同一个入口
-    this.groups = [];
-    this.groupMap = {};
-    this._groupMenuEl = null;    // 开着的组 ⋯ 菜单（body 级浮层）
-    this._groupEditorEl = null;  // 开着的分组编辑对话框（body 级浮层）
     // 菜单的文档级关闭路径（实例外壳重绘不换 document，一次注册即可）：
     // 点菜单外 / Esc 关闭；⋯ 钮自身的点击已 stopPropagation，不走这里
     document.addEventListener('click', (e) => {
@@ -74,7 +70,7 @@ export default class SkinList {
   /** 滚动渐变淡出：列表滚出顶部后给容器挂 scrolled，CSS 在顶部做渐隐
       遮罩（卡片不再被生硬截断）。容器在外壳重绘后会被替换——app.js 的
       rerender 重绑后需再调一次本方法 */
-  bindScrollFade() {
+  bindScrollFade(): void {
     this.container.addEventListener('scroll', () => {
       this.container.classList.toggle('scrolled', this.container.scrollTop > 2);
       // 滚动时组头位置已变，开着的 ⋯ 菜单锚点失效——随手关掉
@@ -82,18 +78,18 @@ export default class SkinList {
     });
   }
 
-  bumpPreview(skinId) {
+  bumpPreview(skinId: string): void {
     this.previewVersions.set(skinId, (this.previewVersions.get(skinId) || 0) + 1);
   }
 
-  // 搜索过滤入口（app.js 搜索框 input 事件调用）：就地重绘，
+  // 搜索过滤入口（app.ts 搜索框 input 事件调用）：就地重绘，
   // 选中的皮肤被滤掉时保留选中态（配置面板不动，清空查询后卡片回来）
-  setQuery(q) {
+  setQuery(q: string): void {
     this.query = q;
     this.render();
   }
 
-  async refresh() {
+  async refresh(): Promise<boolean> {
     // 代际守卫（2026-09 全库审查 F3，照 skin-editor.load 同款模式）：批量
     // 删除/加载期间事件连发 refresh 在飞，listSkins 响应乱序时旧快照不得
     // 盖新列表（已删皮肤会短暂复活）
@@ -118,15 +114,15 @@ export default class SkinList {
     }
   }
 
-  select(skinId) {
+  select(skinId: string | null | undefined): void {
     this.selectedId = skinId;
     this.render();
     if (this.onSelect) this.onSelect(skinId);
   }
 
-  // 分组数据下发（app.js 启动时从 config 读入）。容错手改的配置：
+  // 分组数据下发（app.ts 启动时从 config 读入）。容错手改的配置：
   // 非数组/对象按空处理；map 指向不存在组的条目渲染时按未分组对待
-  setGroups(groups, map) {
+  setGroups(groups: SkinGroup[] | null | undefined, map: Record<string, string> | null | undefined): void {
     this.groups = Array.isArray(groups)
       ? groups
           .filter(g => g && typeof g.id === 'string' && typeof g.name === 'string')
@@ -136,7 +132,7 @@ export default class SkinList {
   }
 
   // 皮肤所属组 id；未指派或指向已删除组 → null（未分组）
-  _groupOf(skinId) {
+  _groupOf(skinId: string): string | null {
     const gid = this.groupMap[skinId];
     return (gid && this.groups.some(g => g.id === gid)) ? gid : null;
   }
@@ -144,7 +140,7 @@ export default class SkinList {
   // 组状态变更统一入口：先本地变更 + 重绘，再整体回写持久化；
   // 落盘失败回滚到变更前并弹错（与设置页开关同语义）。
   // 返回是否保存成功（调用方决定要不要弹成功反馈）
-  async _commitGroups(mutate) {
+  async _commitGroups(mutate: () => void): Promise<boolean> {
     const prevGroups = JSON.parse(JSON.stringify(this.groups));
     const prevMap = { ...this.groupMap };
     mutate();
@@ -161,7 +157,7 @@ export default class SkinList {
     }
   }
 
-  toggleGroupCollapsed(gid) {
+  toggleGroupCollapsed(gid: string): void {
     const g = this.groups.find(x => x.id === gid);
     if (!g) return;
     this._commitGroups(() => { g.collapsed = !g.collapsed; });
@@ -170,8 +166,8 @@ export default class SkinList {
   // ── 分组编辑对话框（新建/编辑同一入口）：改名 + 勾选皮肤入组 ──
   // gid = null 为新建；结构特殊的弹窗不复用 confirmDialog 工厂（其正文为
   // 单 <p> 且确认必关，表单需要校验后留置），只复用 bindEsc /
-  // closeOnMaskClick 小工具与 confirm-* 视觉类（dom.js 注释指明的模式）
-  openGroupEditor(gid) {
+  // closeOnMaskClick 小工具与 confirm-* 视觉类（dom.ts 注释指明的模式）
+  openGroupEditor(gid: string | null): void {
     this.closeGroupEditor();
     this.closeGroupMenu();
     const g = gid ? this.groups.find(x => x.id === gid) : null;
@@ -253,10 +249,10 @@ export default class SkinList {
         nameInput.focus();
         return;
       }
-      const checked = new Set(
-        [...$$('.group-edit-skin input:checked', overlay)]
-          .map(cb => cb.dataset.skinId)
-      );
+      const checked = new Set<string>();
+      for (const cb of $$('.group-edit-skin input:checked', overlay)) {
+        if (cb.dataset.skinId) checked.add(cb.dataset.skinId);
+      }
       close();
       // 成员语义：勾选 = 属于本组（他组皮肤移入）；未勾选的原成员移出
       //（回落未分组）；与本组无关的皮肤归属不动
@@ -283,7 +279,7 @@ export default class SkinList {
     if (g) nameInput.select();
   }
 
-  closeGroupEditor() {
+  closeGroupEditor(): void {
     this._groupEditorUnbind?.();
     this._groupEditorUnbind = null;
     this._groupEditorEl?.remove();
@@ -291,7 +287,7 @@ export default class SkinList {
   }
 
   // 删除组不删皮肤：成员全部回落「未分组」（确认框语义与删除皮肤区分）
-  confirmDeleteGroup(gid) {
+  confirmDeleteGroup(gid: string): void {
     const g = this.groups.find(x => x.id === gid);
     if (!g) return;
     confirmDialog({
@@ -315,7 +311,7 @@ export default class SkinList {
   // 删除分组和所有皮肤（不可逆 + 批量 → 两段式二次确认）：第一段列明细，
   // 第二段「最后确认」才执行；成员皮肤逐个卸载（remove_skin 拒绝运行中）
   // 再删除——文件夹与设置一并消失；部分失败时组照删、失败皮肤回落「未分组」
-  confirmDeleteGroupAll(gid) {
+  confirmDeleteGroupAll(gid: string): void {
     const g = this.groups.find(x => x.id === gid);
     if (!g) return;
     const count = this.skins.filter(s => this._groupOf(s.id) === gid).length;
@@ -374,7 +370,7 @@ export default class SkinList {
   // 组 ⋯ 菜单（body 级浮层；管理器全局禁右键，组操作走左键小菜单）。
   // 定位：右缘对齐锚点钮，横向钳在窗口内。结构：上段组编辑（编辑/删除），
   // 分隔线，下段组内皮肤批量控制（加载/卸载/隐藏/显示）
-  openGroupMenu(gid, anchor) {
+  openGroupMenu(gid: string, anchor: HTMLButtonElement): void {
     this.closeGroupMenu();
     const g = this.groups.find(x => x.id === gid);
     if (!g) return;
@@ -414,7 +410,7 @@ export default class SkinList {
       this.closeGroupMenu();
       this.confirmDeleteGroupAll(gid);
     });
-    for (const act of ['load', 'unload', 'hide', 'show']) {
+    for (const act of BATCH_ACTIONS) {
       menu.querySelector(`[data-act="${act}"]`).addEventListener('click', () => {
         this.closeGroupMenu();
         this._batchGroupAction(gid, act);
@@ -425,7 +421,7 @@ export default class SkinList {
   // 组内皮肤批量控制：只对「目标状态之外」的成员执行（幂等——全已处于
   // 目标态时报无可操作）；加载/卸载走单命令整批并发（窗口同批亮相/淡出），
   // 显隐逐窗调用（无生命周期锁、IPC 往返即毫秒级），计数反馈
-  async _batchGroupAction(gid, action) {
+  async _batchGroupAction(gid: string, action: GroupBatchAction): Promise<void> {
     const members = this.skins.filter(s => this._groupOf(s.id) === gid);
     const targets = members.filter(s => {
       if (action === 'load') return !s.loaded;
@@ -459,7 +455,7 @@ export default class SkinList {
         }
       }
     }
-    const key = { load: 'list.batchLoaded', unload: 'list.batchUnloaded', hide: 'list.batchHidden', show: 'list.batchShown' }[action];
+    const key = BATCH_KEYS[action];
     // toast 是单例替换制：成功与失败合成一条，否则失败条会顶掉成功条
     if (ok > 0 && failed > 0) this.showToast(`${t(key, { count: ok })} · ${t('list.batchFailed', { count: failed })}`, 'error');
     else if (ok > 0) this.showToast(t(key, { count: ok }), 'success');
@@ -469,13 +465,13 @@ export default class SkinList {
     await this.refresh();
   }
 
-  closeGroupMenu() {
+  closeGroupMenu(): void {
     this._groupMenuEl?.remove();
     this._groupMenuEl = null;
     (this.container ? $$('.group-more.open', this.container) : null).forEach(b => b.classList.remove('open'));
   }
 
-  render() {
+  render(): void {
     // 任何重绘都先摘掉 ⋯ 菜单（锚点元素随 innerHTML 重建即失效）
     this.closeGroupMenu();
     const q = this.query.trim().toLowerCase();
@@ -527,7 +523,7 @@ export default class SkinList {
 
   // 列表主体：从未分组过时平铺（与特性引入前完全一致），有分组时按组
   // 分节；末尾恒有「新建分组」入口（点击弹出分组编辑对话框）
-  renderList(visible) {
+  renderList(visible: SkinInfo[]): string {
     const filtering = this.query.trim().length > 0;
     let html = '';
     if (this.groups.length === 0) {
@@ -553,7 +549,7 @@ export default class SkinList {
 
   // 组区块：组头（chevron + 名称 + 计数 + ⋯ 菜单钮）+ 组体（成员卡片）。
   // 过滤中计数显示「命中/总数」（与侧栏数量徽标同口径）
-  renderGroupSection(g, members, totalCount, ungrouped) {
+  renderGroupSection(g: SkinGroup | null, members: SkinInfo[], totalCount: number, ungrouped: boolean): string {
     const gid = g ? g.id : '';
     const collapsed = g && g.collapsed ? ' collapsed' : '';
     const filtering = this.query.trim().length > 0;
@@ -579,7 +575,7 @@ export default class SkinList {
       </div>`;
   }
 
-  bindCards() {
+  bindCards(): void {
     $$('.skin-card', this.container).forEach(card => {
       card.addEventListener('click', (e) => {
         if (closestEl(elOf(e), '.load-btn') || closestEl(elOf(e), '.skin-delete-btn')) return;
@@ -588,7 +584,8 @@ export default class SkinList {
     });
 
     $$('.load-btn', this.container).forEach((node) => {
-      const btn = /** @type {HTMLButtonElement} */ (node);
+      if (!(node instanceof HTMLButtonElement)) return;
+      const btn = node;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         // 点击即禁用防连点并发；成功后 refresh 重建按钮，仅失败需恢复
@@ -617,12 +614,13 @@ export default class SkinList {
     $$('.skin-preview-img', this.container).forEach(img => {
       img.addEventListener('error', () => {
         img.style.display = 'none';
-        /** @type {HTMLElement} */ (img.nextElementSibling).style.display = 'flex';
+        // 占位块恒紧跟 <img>（renderCard 同一模板里拼的）
+        if (img.nextElementSibling instanceof HTMLElement) img.nextElementSibling.style.display = 'flex';
       });
     });
   }
 
-  bindGroups() {
+  bindGroups(): void {
     // 组头：点击折叠/展开（点在 ⋯ 上不触发；未分组虚拟组不可折叠）
     $$('.group-header', this.container).forEach(header => {
       header.addEventListener('click', (e) => {
@@ -634,14 +632,18 @@ export default class SkinList {
     });
 
     // 组 ⋯ 菜单钮（再点一次已打开的钮 = 收起）
-    $$('.group-more', this.container).forEach(btn => {
+    $$('.group-more', this.container).forEach(node => {
+      if (!(node instanceof HTMLButtonElement)) return;
+      const btn = node;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (this._groupMenuEl && btn.classList.contains('open')) {
           this.closeGroupMenu();
           return;
         }
-        this.openGroupMenu(btn.dataset.groupId, btn);
+        const gid = btn.dataset.groupId;
+        if (!gid) return;
+        this.openGroupMenu(gid, btn);
       });
     });
 
@@ -649,7 +651,7 @@ export default class SkinList {
     $button('.group-new', this.container)?.addEventListener('click', () => this.openGroupEditor(null));
   }
 
-  renderCard(skin) {
+  renderCard(skin: SkinInfo): string {
     const selected = skin.id === this.selectedId ? ' selected' : '';
     // 状态四档：未加载（灰）/ 已隐藏（黄）/ 已冻结（青碧）/ 运行中（绿）。
     // hidden 由后端按真实窗口可见性（is_visible）下发，frozen 由冻结集合下发，
@@ -702,7 +704,7 @@ export default class SkinList {
       </div>`;
   }
 
-  async loadSkin(skinId) {
+  async loadSkin(skinId: string | null | undefined): Promise<void> {
     try {
       await API.loadSkin(skinId);
       this.showToast(t('common.skinLoaded'), 'success');
@@ -714,7 +716,7 @@ export default class SkinList {
     }
   }
 
-  async unloadSkin(skinId) {
+  async unloadSkin(skinId: string | null | undefined): Promise<void> {
     try {
       await API.unloadSkin(skinId);
       this.showToast(t('common.skinUnloaded'), 'info');
@@ -725,7 +727,7 @@ export default class SkinList {
     }
   }
 
-  confirmDelete(skinId, skinName) {
+  confirmDelete(skinId: string | null | undefined, skinName?: string | null): void {
     confirmDialog({
       title: t('list.confirmDeleteTitle'),
       bodyHtml: t('list.confirmDeleteBody', { name: `<strong>"${esc(skinName)}"</strong>` }),
@@ -736,7 +738,7 @@ export default class SkinList {
     });
   }
 
-  async deleteSkin(skinId) {
+  async deleteSkin(skinId: string | null | undefined): Promise<void> {
     try {
       await API.removeSkin(skinId);
       this.showToast(t('list.deleted'), 'success');
@@ -750,7 +752,7 @@ export default class SkinList {
     }
   }
 
-  showToast(msg, type) {
+  showToast(msg: string, type?: ToastType): void {
     showToast(msg, type);
   }
 }
