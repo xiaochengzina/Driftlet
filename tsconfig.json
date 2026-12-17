@@ -15,7 +15,7 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "allowJs": true,
-    "checkJs": false
+    "checkJs": true
   },
   // vite.config.ts 刻意不纳入：它需要 @types/node（node:url / process），
   // 为一行构建配置再拉一个依赖不划算，且它不参与产物
