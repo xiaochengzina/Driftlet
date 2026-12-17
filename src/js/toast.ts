@@ -1,15 +1,16 @@
-// @ts-check
 /**
- * toast.js — 全局单例信息提示
+ * toast.ts — 全局单例信息提示
  *
  * 同一时刻只显示一条：新提示立即替换旧提示，快速连续操作不会堆叠。
  * 显示 2.2s 后向上淡出（0.2s，见 style.css 的 toastOut），
  * 动画结束后移除元素。
  */
-let current = null;
-let timer = null;
+export type ToastType = 'info' | 'success' | 'error';
 
-export default function showToast(msg, type = 'info') {
+let current: HTMLElement | null = null;
+let timer: number | null = null;
+
+export default function showToast(msg: string, type: ToastType = 'info'): void {
   // 新提示替换旧提示，避免堆叠
   if (current) {
     current.remove();
