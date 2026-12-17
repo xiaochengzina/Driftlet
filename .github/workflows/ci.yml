@@ -32,12 +32,12 @@ jobs:
       # 内置族皮肤必须自包含：shared/ 是唯一事实源，副本漂移即失败
       - name: Isles shared-base drift check
         run: node examples/sync-shared.cjs --check
-      # 前端类型闸：当前只检查 .ts/.d.ts（checkJs 暂关），
-      # 逐文件转 TS 后同一命令自动覆盖更多代码
-      - name: TypeScript check
-        run: npm run typecheck
+      # 依赖装好才能跑 tsc：本步的 npm ci 同时服务下面的类型闸
       - name: Frontend build
         run: npm ci && npm run build
+      # 前端类型闸：tsconfig 为 allowJs + checkJs，src/js 全目录受检
+      - name: TypeScript check
+        run: npm run typecheck
       # 格式化门禁（rustfmt.toml 钉住 edition/style_edition，不随工具链漂移）
       - name: Rust fmt check
         run: |
