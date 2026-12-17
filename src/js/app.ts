@@ -1,7 +1,6 @@
-// @ts-check
-import { $ } from './dom';
+import { $, $button, $input } from './dom';
 /**
- * app.js — 主入口
+ * app.ts — 主入口
  */
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getVersion } from '@tauri-apps/api/app';
@@ -17,6 +16,7 @@ import FocusPanel from './focus';
 import Settings, { initTheme, refreshOpenSettings, applyTheme } from './settings';
 import { initUpdateCheck } from './update-check';
 import { t, initI18n } from './i18n';
+import type { ToastType } from './toast';
 
 window.__app = null;
 
@@ -26,46 +26,45 @@ window.__app = null;
 // 位置。改为：隐藏前摘除 body.hover-ok 禁用悬停样式（CSS 门控），
 // 重显后等第一次真实 pointermove 再恢复；按钮同时 blur 掉键盘焦点，
 // 避免重显后残留 :focus-visible 描边。
-function setHoverEnabled(on) {
+function setHoverEnabled(on: boolean): void {
   document.body.classList.toggle('hover-ok', on);
 }
 
+/**
+ * 专注模式变更事件载荷（后端 focus.rs 用 json! 现拼，非 Serialize 结构体，
+ * ts-rs 生成不到）：action 三档、trigger 为 fullscreen / manual / 空串（退出时）。
+ */
+type FocusChanged = {
+  active: boolean;
+  action: 'hide' | 'freeze' | 'unload';
+  trigger: string;
+  affected: number;
+  restored: number;
+  skipped: number;
+};
+
 class App {
-  /** @type {SkinList | null} */
-  skinList = null;
-  /** @type {SkinEditor | null} */
-  skinEditor = null;
-  /** @type {Map<string, number>} */
-  _loadStateTimers;
-  /** @type {boolean} */
-  searchOpen;
-  /** @type {string[]} */
-  _installQueue;
-  /** @type {InstallWizard | null} */
-  wizard = null;
-  /** @type {LayoutPanel | null} */
-  layoutPanel = null;
-  /** @type {AboutPanel | null} */
-  about = null;
-  /** @type {FocusPanel | null} */
-  focusPanel = null;
-  /** @type {string | null} */
-  appVersion = null;
-  /** @type {(() => void) | null} */
-  _openSearch = null;
+  skinList: SkinList | null = null;
+  skinEditor: SkinEditor | null = null;
+  /** reload 连发事件的 80ms 合并计时器（按皮肤 id 分键，见 onLoadStateChange） */
+  _loadStateTimers = new Map<string, number>();
+  /** 侧栏搜索行展开态（收起是默认态；有查询词时强制展开，见 bindSearch） */
+  searchOpen = false;
+  /** 拖放安装队列：多包逐个进安装引导（引导页关闭后继续下一个） */
+  _installQueue: string[] = [];
+  wizard: InstallWizard | null = null;
+  layoutPanel: LayoutPanel | null = null;
+  about: AboutPanel | null = null;
+  focusPanel: FocusPanel | null = null;
+  appVersion: string | null = null;
+  _openSearch: (() => void) | null = null;
+
   constructor() {
-    this.skinList = null;
-    this.skinEditor = null;
-    this._loadStateTimers = new Map();
-    // 侧栏搜索行展开态（收起是默认态；有查询词时强制展开，见 bindSearch）
-    this.searchOpen = false;
-    // 拖放安装队列：多包逐个进安装引导（引导页关闭后继续下一个）
-    this._installQueue = [];
     window.__app = this;
-    this.init();
+    void this.init();
   }
 
-  async init() {
+  async init(): Promise<void> {
     // 先确定界面语言，再做首次渲染
     await initI18n();
     this.renderShell();
@@ -156,7 +155,7 @@ class App {
 
   /** 按当前生效主题填充主题切换钮的图标与标题（亮显月亮→深、暗显太阳→浅）。
       只换 .nav-ico 内的图标——按钮上还有静态文字标签，不能动 innerHTML */
-  updateThemeToggleIcon() {
+  updateThemeToggleIcon(): void {
     const ico = $('#btn-theme-toggle .nav-ico');
     if (!ico) return;
     const dark = document.documentElement.dataset.theme === 'dark';
@@ -171,8 +170,8 @@ class App {
   // Backend-originated events: the skin right-click menu and the tray can
   // change load state or ask us to open a skin's config page while this
   // window is open, so keep the list and the editor in sync.
-  bindBackendEvents() {
-    listen('open-skin-config', async (event) => {
+  bindBackendEvents(): void {
+    listen<string>('open-skin-config', async (event) => {
       // 先消费后端暂存（旧暂存不随事件自动作废——不清掉的话管理器下次
       // 销毁重建 init 会拉到它再跳一次「幽灵配置页」，2026-09 全库审查 A-4）；
       // 事件载荷更新鲜，一律以事件为准
@@ -182,15 +181,15 @@ class App {
     // 双击 .dskin 热启动（第二实例转发）：进入安装引导。同样先消费暂存
     //（热双击时暂存与事件并存——不取走则下次重建 init 拉到同一暂存再弹
     // 一次「幽灵向导」，2026-09 全库审查 A-1）
-    listen('open-skin-package', async (event) => {
+    listen<string>('open-skin-package', async (event) => {
       const pending = await API.takePendingPackageInstall().catch(() => null);
       this.wizard.open(pending || event.payload);
     });
-    listen('skin-loaded', async (event) => {
+    listen<string>('skin-loaded', async (event) => {
       await this.skinList.refresh();
       await this.onLoadStateChange(event.payload);
     });
-    listen('skin-unloaded', async (event) => {
+    listen<string>('skin-unloaded', async (event) => {
       await this.skinList.refresh();
       await this.onLoadStateChange(event.payload);
     });
@@ -206,8 +205,8 @@ class App {
     // 专注模式变更（热键/托盘/全屏/面板同一事件单点）：toast 统一在这里
     // 弹（面板内操作不再各自弹，双通道会双 toast）；导航项激活态与开着
     // 的面板联动刷新
-    listen('focus-mode-changed', (event) => {
-      const p = event.payload || {};
+    listen<FocusChanged>('focus-mode-changed', (event) => {
+      const p: Partial<FocusChanged> = event.payload || {};
       const active = p.active === true;
       this.updateFocusBeacon(active);
       const count = active ? (p.affected ?? 0) : (p.restored ?? 0);
@@ -236,11 +235,11 @@ class App {
   }
 
   /** 导航栏「专注模式」激活态常亮（模式激活 = 信标；与面板开关无关） */
-  updateFocusBeacon(active) {
+  updateFocusBeacon(active: boolean): void {
     document.getElementById('btn-focus')?.classList.toggle('focus-active', active);
   }
 
-  renderShell() {
+  renderShell(): void {
     document.getElementById('app').innerHTML = `
       <div class="titlebar" data-tauri-drag-region="deep">
         <div class="brand">
@@ -362,7 +361,7 @@ class App {
   // 一次性全局监听：右键屏蔽、悬停门控、最大化图标联动。
   // 与 bindWindowControls 分离——外壳重绘（语言切换）后只需重绑按钮，
   // 这些文档/窗口级监听不能重复注册。
-  bindGlobalGuards() {
+  bindGlobalGuards(): void {
     const win = getCurrentWindow();
 
     // Disable right-click context menu
@@ -416,7 +415,7 @@ class App {
   }
 
   // 绑定标题栏按钮（外壳每次重绘后都需重绑）
-  bindWindowControls() {
+  bindWindowControls(): void {
     const win = getCurrentWindow();
 
     const minimizeBtn = document.getElementById('btn-minimize');
@@ -440,7 +439,7 @@ class App {
   }
 
   // 语言切换后的全量重绘：重建外壳，再让各组件在新容器上按新语言重绘
-  rerender() {
+  rerender(): void {
     this.renderShell();
     this.bindWindowControls();
     this.bindToolbar();
@@ -457,7 +456,7 @@ class App {
   }
 
   // 标题栏版本号：取自 tauri.conf.json；失败留空，CSS 对空徽章自动隐藏
-  async _paintVersion() {
+  async _paintVersion(): Promise<void> {
     try {
       if (!this.appVersion) this.appVersion = await getVersion();
       const el = document.getElementById('brand-version');
@@ -469,14 +468,14 @@ class App {
   // 地板（在后）；设置页「通用」开关门控（关掉 = 整体不渲染）。检测态是
   // 进程/系统级静态事实，建窗查一次即可；开关切换经
   // driftlet:titlebar-warnings-changed 事件触发重绘。
-  async _paintTitlebarWarnings() {
+  async _paintTitlebarWarnings(): Promise<void> {
     const box = document.getElementById('brand-warnings');
     if (!box) return;
     try {
       const [config, w] = await Promise.all([API.getAppConfig(), API.getTitlebarWarnings()]);
       // 默认开：仅显式存了 false 才视为关闭（与后端 serde default 一致）
       const enabled = config.titlebar_warnings !== false;
-      const mk = (level, label, hint) => {
+      const mk = (level: 'red' | 'yellow', label: string, hint: string) => {
         const s = document.createElement('span');
         s.className = `brand-warn brand-warn-${level}`;
         s.title = hint;
@@ -485,7 +484,7 @@ class App {
         s.appendChild(document.createTextNode(label));
         return s;
       };
-      const badges = [];
+      const badges: HTMLElement[] = [];
       if (enabled && w.running_elevated) {
         badges.push(mk('red', t('app.warnElevated'), t('app.warnElevatedHint')));
       }
@@ -496,7 +495,7 @@ class App {
     } catch { box.replaceChildren(); /* 查询失败 = 不显示，不打扰 */ }
   }
 
-  bindToolbar() {
+  bindToolbar(): void {
     const addBtn = document.getElementById('btn-add-skin');
     const refreshBtn = document.getElementById('btn-refresh');
     const openBtn = document.getElementById('btn-open-folder');
@@ -510,7 +509,7 @@ class App {
     // 亮暗主题快速切换：按当前生效主题（data-theme 实态——auto 模式下
     // 就是系统解析结果）切到反方显式模式；图标与标题随属性自动同步
     //（MutationObserver 盯 data-theme，设置页改动/系统自动切换同样命中）
-    const themeBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('btn-theme-toggle'));
+    const themeBtn = $button('#btn-theme-toggle');
     if (themeBtn) {
       themeBtn.onclick = async () => {
         const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -579,8 +578,8 @@ class App {
   // 展开态存在 App.searchOpen（均不随外壳重建丢失）。收起只允许发生在
   // 无查询时——有词过滤中行必须可见；不做 blur 自动收起（blur 时列表
   // 还在原位，收起导致行高变化会让 click 落到错误卡片上）
-  bindSearch() {
-    const input = /** @type {HTMLInputElement | null} */ (document.getElementById('skin-search'));
+  bindSearch(): void {
+    const input = $input('#skin-search');
     const clearBtn = document.getElementById('skin-search-clear');
     const toggle = document.getElementById('skin-search-toggle');
     const row = $('.sidebar-search');
@@ -633,7 +632,7 @@ class App {
   // 安装皮肤包：选完文件统一走安装引导页（与双击 .dskin 同一入口），
   // 引导页自带包校验、状态确认、权限声明展示与安装/加载流程，
   // 关闭时经 onWizardClose 刷新皮肤库与编辑器。
-  async installFromPackage() {
+  async installFromPackage(): Promise<void> {
     let packagePath;
     try {
       packagePath = await API.pickSkinPackage();
@@ -647,7 +646,7 @@ class App {
 
   // 拖放安装：过滤出 .dskin 进队列（多包逐个开引导页；引导页开着时
   // 入队不打断当前流程，onWizardClose 里 drain 继续）。非 .dskin 明确拒绝
-  handleDroppedPackages(paths) {
+  handleDroppedPackages(paths?: string[]): void {
     const pkgs = (paths || []).filter(p => /\.dskin$/i.test(p));
     if (pkgs.length === 0) {
       this.showToast(t('app.dropInvalid'), 'error');
@@ -657,7 +656,7 @@ class App {
     this._drainInstallQueue();
   }
 
-  _drainInstallQueue() {
+  _drainInstallQueue(): void {
     if (this.wizard?.overlay) return; // 引导页开着，等它关闭
     const next = this._installQueue.shift();
     if (next) this.wizard.open(next);
@@ -665,7 +664,7 @@ class App {
 
   // 安装引导页关闭后：刷新皮肤库；若编辑器正开着该皮肤则同步刷新；
   // 队列里还有拖入的包则继续下一个
-  async onWizardClose(result) {
+  async onWizardClose(result: { skinId: string } | null): Promise<void> {
     await this.skinList.refresh();
     if (result?.skinId && this.skinEditor.skinId === result.skinId) {
       await this.skinEditor.load(result.skinId);
@@ -673,7 +672,7 @@ class App {
     this._drainInstallQueue();
   }
 
-  async onSkinSelect(skinId) {
+  async onSkinSelect(skinId: string | null | undefined): Promise<void> {
     if (!skinId) {
       this.skinEditor.clear();
       return;
@@ -690,7 +689,7 @@ class App {
   // 按皮肤分键——「全部重载」连发多皮肤事件，共享一个计时器会让先到的
   // 皮肤刷新被后到者挤掉）。层级原位翻转（置顶↔正常）不再 reload、
   // 不发这两个事件，面板选中态由点击处理就地迁移
-  onLoadStateChange(skinId) {
+  onLoadStateChange(skinId: string): void {
     clearTimeout(this._loadStateTimers.get(skinId));
     this._loadStateTimers.set(skinId, setTimeout(() => {
       this._loadStateTimers.delete(skinId);
@@ -704,7 +703,7 @@ class App {
     }, 80));
   }
 
-  showToast(msg, type) {
+  showToast(msg: string, type?: ToastType): void {
     showToast(msg, type);
   }
 }
