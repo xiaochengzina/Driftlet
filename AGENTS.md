@@ -12,7 +12,7 @@ Driftlet —— Windows 桌面挂件平台（Tauri v2 + WebView2 + 原生 JS 管
 ## 硬性约定
 
 1. **文档双版同步**：三对必须成对更新——`docs/皮肤开发指南.md` ↔ `skin-development-guide.md`、`docs/关键机制.md` ↔ `critical-mechanisms.md`、`docs/架构与机制总览.md` ↔ `architecture-and-mechanisms.md`。变更记录不落 CHANGELOG 文件，由 GitHub releases 页承载（发布时写中英双语 notes，英文版现译）。
-2. **pack-skin 镜像同步**：`src-tauri/src/skin/types.rs`（SkinManifest / SkinSettingKind / SkinSettingDef / WindowDefaults）、`loader.rs` 的校验函数与 window 默认值钳制、`package.rs` 的安全上限，在 `tools/pack-skin/src/main.rs` 有手工镜像——改动必须同步并重建 exe（exe 入库，供创作者免环境使用）。
+2. **清单契约走 `tools/skin-schema`**：`skin.json` 的数据结构（SkinManifest / SkinSettingKind / SkinSettingDef / SkinSettingOption / WindowDefaults）、安全上限、校验内核（id / entry / 保留设备名 / 版本段）、打包排除清单与预览探尺寸函数都在这个 crate 里**单点定义**，宿主 `src-tauri` 与打包端 `tools/pack-skin` 同时依赖它——新增此类内容一律加进 crate，禁止在任何一侧另写一份（历史上这里是手工镜像 + 对拍脚本，2026-12-17 已由共享 crate 取代）。改完 crate 必须重建并入库 `tools/pack-skin.exe`（见「常用命令」），并抽查一次打包结果（同一皮肤：条目清单与逐文件内容哈希应与改前一致）。
 3. **版本号四处一致**：`package.json` / `package-lock.json` / `src-tauri/Cargo.toml` / `src-tauri/tauri.conf.json`。
 4. **命令闸门**：`skin_api/` 新增敏感命令必须过 `require_perm`；管理器命令必须首行 `require_manager`；日志缓冲读取必须过 `require_log_window`。自定义命令对任何窗口开放，身份只认窗口 label。**任何新命令（不论有无闸）必须在 `src-tauri/src/policy.rs` 的 `COMMAND_POLICIES` 策略表登记档位**——完备性测试核对 generate_handler! 清单 ↔ 策略表双向一致、且函数体出现对应闸门标记，漏登记即测试红。
 5. **vendored 补丁**：`src-tauri/vendor/` 内的本地补丁以 `NOTE(driftlet)` 标注（tauri-runtime-wry / tray-icon），升级依赖时必须保留，勿直接覆盖。

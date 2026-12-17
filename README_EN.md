@@ -116,7 +116,8 @@ npm run tauri build
 │   └── driftlet.d.ts         # Type definitions for the bridge and all commands (editor autocomplete)
 ├── tools/
 │   ├── pack-skin.exe     # Skin packaging tool (standalone, generates .dskin)
-│   └── pack-skin/        # Packaging tool source (Rust)
+│   ├── pack-skin/        # Packaging tool source (Rust)
+│   └── skin-schema/      # Single source of truth for the skin manifest and packaging contract (shared by the host and pack-skin)
 └── docs/                 # Development docs
     ├── 皮肤开发指南.md    # Interface docs and specs for skin creators
     ├── skin-development-guide.md   # Skin development guide (English)

@@ -1,5 +1,8 @@
+// 校验内核来自 skin-schema；这里 pub use 转出，保持 `crate::skin::loader::X`
+// 的既有引用路径不变（backup.rs / package.rs 都这么用）。
 use crate::i18n::{Key, trf};
 use crate::skin::types::{Skin, SkinInfo, SkinManifest, SkinSettingKind};
+pub use skin_schema::{MAX_MANIFEST_BYTES, is_reserved_device_name, is_valid_entry_name};
 use std::fs;
 use std::path::Path;
 
@@ -116,9 +119,6 @@ pub fn unparseable_manifest_fallback_ids(skins_dir: &Path) -> Vec<String> {
     ids
 }
 
-/// skin.json 体积上限：手写/打包的清单都是小文件，超限即视为异常
-pub(crate) const MAX_MANIFEST_BYTES: u64 = 1024 * 1024; // 1 MB
-
 /// 提取 skin.json 的 `x-driftlet-origin`（副本来源标记，见 types.rs Skin.origin）。
 /// 单独以 Value 解析——manifest 结构体不含此字段（pack-skin 镜像零扰动）；
 /// 读失败/字段缺失/非字符串一律 None（宽容：手写的皮肤没有它）。
@@ -231,19 +231,6 @@ pub fn load_skin_manifest(skin_dir: &Path) -> Result<SkinManifest, String> {
     Ok(manifest)
 }
 
-// 注意：以下校验函数（is_valid_entry_name / validate_skin_id /
-// is_reserved_device_name）在 tools/pack-skin/src/main.rs 有手工镜像——
-// 改动必须同步并重建 pack-skin.exe。
-
-/// entry 字段校验：纯文件名，不含路径分隔符、".." 与冒号
-pub(crate) fn is_valid_entry_name(entry: &str) -> bool {
-    !entry.is_empty()
-        && !entry.contains("..")
-        && !entry.contains('/')
-        && !entry.contains('\\')
-        && !entry.contains(':')
-}
-
 /// Resolve the canonical skin id: the manifest's `id` when present (and
 /// valid), otherwise a slug derived from the folder name (legacy skins
 /// without an id field).
@@ -262,49 +249,12 @@ pub fn resolve_skin_id(manifest: &SkinManifest, folder_name: &str) -> String {
 /// Skin ids are kebab-case: lowercase letters, digits, dashes; must start
 /// with a letter or digit.  They become folder names and config keys.
 pub fn validate_skin_id(id: &str, lang: &str) -> Result<(), String> {
-    let ok = !id.is_empty()
-        && id.len() <= 64
-        && id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        && id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && !is_reserved_device_name(id);
-    if ok {
+    // 形状判定内核在 skin-schema（打包端同一份），本处只负责 i18n 文案分层
+    if skin_schema::skin_id_shape_ok(id) {
         Ok(())
     } else {
         Err(trf(lang, Key::InvalidSkinId, &[id]))
     }
-}
-
-/// Windows 保留设备名黑名单（大小写不敏感）：这些名字不能作文件夹名，
-/// 连"加扩展名"的形式（con.txt）同样被系统保留，故按基名判断
-fn is_reserved_device_name(id: &str) -> bool {
-    let base = id.split('.').next().unwrap_or(id).to_ascii_lowercase();
-    matches!(
-        base.as_str(),
-        "con"
-            | "prn"
-            | "aux"
-            | "nul"
-            | "com1"
-            | "com2"
-            | "com3"
-            | "com4"
-            | "com5"
-            | "com6"
-            | "com7"
-            | "com8"
-            | "com9"
-            | "lpt1"
-            | "lpt2"
-            | "lpt3"
-            | "lpt4"
-            | "lpt5"
-            | "lpt6"
-            | "lpt7"
-            | "lpt8"
-            | "lpt9"
-    )
 }
 
 /// Derive a valid skin id from an arbitrary folder/zip name.  Non-ASCII

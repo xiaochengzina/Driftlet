@@ -12,6 +12,7 @@
 //! 被 MITM。
 
 use serde::{Deserialize, Serialize};
+use skin_schema::parse_version;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -137,22 +138,6 @@ fn extract_installer_sha256(body: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// "v1.2.3" / "1.2.3" → [1, 2, 3]；段内非数字后缀（"1.2-beta" → [1, 2]）
-/// 从首个非数字字符截断，非数字起始的段按 0 计。
-fn parse_version(s: &str) -> Vec<u64> {
-    s.trim()
-        .trim_start_matches(['v', 'V'])
-        .split('.')
-        .map(|part| {
-            part.chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect::<String>()
-                .parse()
-                .unwrap_or(0)
-        })
-        .collect()
 }
 
 /// latest 是否新于 current：逐段数字比较，短号段补 0（1.1 与 1.1.0 相等）。

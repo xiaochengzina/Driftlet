@@ -13,28 +13,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::i18n::{Key, tr, trf};
 use crate::skin::loader::{self, validate_skin_id};
 use crate::skin::types::{Skin, SkinManifest};
-
-/// 安全上限：防恶意/损坏包耗尽磁盘
-/// （tools/pack-skin/src/main.rs 手工镜像了这些上限与清单体积上限——
-/// 改动必须同步并重建 pack-skin.exe）
-const MAX_PACKAGE_BYTES: u64 = 256 * 1024 * 1024; // 压缩包 256 MB
-const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024; // 解压后合计 1 GB
-const MAX_FILES: usize = 10000;
-
-/// 创作者自带预览图的尺寸上限（像素）。解码内存 = 宽×高×4B 驻留管理器
-/// 渲染进程（列表里每张可见预览各一份），112px 高的卡片用不到巨型原图。
-/// 与 capture.rs 的截图降采样（640px）口径不同是刻意的：那边服务列表
-/// 缩略，这里允许创作者保留更精细的原始预览。
-/// （tools/pack-skin/src/main.rs 手工镜像了该上限——改动必须同步并重建）
-const MAX_PREVIEW_DIMENSION: u32 = 1280;
+use skin_schema::{
+    MAX_FILES, MAX_PACKAGE_BYTES, MAX_PREVIEW_DIMENSION, MAX_TOTAL_BYTES, PREVIEW_FILE_NAMES,
+    SKIP_DIRS, image_dimensions,
+};
 
 /// 解压暂存目录的进程内序号：与 backup.rs 同款防撞（仅 PID + 纳秒在并行调用
 /// 下可能同名——inspect 不经 install_lock，可与安装并发，撞名会 create_dir_all
 /// 报已存在、或共享目录被对方 TempDirGuard 删除）。
 static PKG_SEQ: AtomicU64 = AtomicU64::new(0);
-
-/// loader.rs 认的预览文件名（三者只生效其一，查找顺序即此顺序）
-const PREVIEW_FILE_NAMES: [&str; 3] = ["preview.png", "preview.jpg", "preview.jpeg"];
 
 /// 包检查结果，发给前端用于确认弹窗
 #[derive(Debug, Clone, Serialize)]
@@ -437,82 +424,9 @@ fn check_preview_limits(base: &Path, lang: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 只读图片头取尺寸（PNG 看 IHDR，JPEG 扫 SOF 段），不解码像素。
-/// tools/pack-skin/src/main.rs 手工镜像本函数——改动必须同步并重建。
-fn image_dimensions(path: &Path) -> Option<(u32, u32)> {
-    // 前 512KB 探测窗：PNG 的 IHDR 恒在前 24 字节；JPEG 的 SOF 在帧头
-    // 段链里，EXIF 再大 512KB 也兜得住。截断读防单文件 probing 放大
-    // （此时解压总量上限还没兜住「单个巨型预览」的情形）
-    const PROBE_BYTES: u64 = 512 * 1024;
-    let mut head = Vec::new();
-    fs::File::open(path)
-        .ok()?
-        .take(PROBE_BYTES)
-        .read_to_end(&mut head)
-        .ok()?;
-    png_dimensions(&head).or_else(|| jpeg_dimensions(&head))
-}
-
-fn png_dimensions(head: &[u8]) -> Option<(u32, u32)> {
-    const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    if head.len() < 24 || head[..8] != SIG {
-        return None;
-    }
-    // IHDR 恒为首个 chunk：长度(4) + 类型(4) + 宽(4) + 高(4)
-    if &head[12..16] != b"IHDR" {
-        return None;
-    }
-    let w = u32::from_be_bytes(head[16..20].try_into().ok()?);
-    let h = u32::from_be_bytes(head[20..24].try_into().ok()?);
-    (w > 0 && h > 0).then_some((w, h))
-}
-
-fn jpeg_dimensions(head: &[u8]) -> Option<(u32, u32)> {
-    if head.len() < 4 || head[0] != 0xff || head[1] != 0xd8 {
-        return None;
-    }
-    let mut i = 2;
-    while i + 9 < head.len() {
-        if head[i] != 0xff {
-            i += 1;
-            continue;
-        }
-        let marker = head[i + 1];
-        i += 2;
-        // 无长度段的独立标记：SOI/EOI/RSTn/TEM，跳过一个字节继续找
-        if marker == 0xd8 || marker == 0xd9 || marker == 0x01 || (0xd0..=0xd7).contains(&marker) {
-            continue;
-        }
-        // SOS 之后才是扫描数据，SOF 必然在其前——走到这说明头被截断或损坏
-        if marker == 0xda {
-            return None;
-        }
-        if i + 2 > head.len() {
-            return None;
-        }
-        let seg_len = u16::from_be_bytes([head[i], head[i + 1]]) as usize;
-        if seg_len < 2 {
-            return None;
-        }
-        // SOF0–SOF15（C0–CF）的载荷是帧头；C4(DHT)/C8(JPG)/CC(DAC) 同名异义
-        if (0xc0..=0xcf).contains(&marker) && marker != 0xc4 && marker != 0xc8 && marker != 0xcc {
-            if i + 7 > head.len() {
-                return None;
-            }
-            // 段布局：长度(2) + 精度(1) + 高(2) + 宽(2) + 分量数(1)…
-            let h = u16::from_be_bytes([head[i + 3], head[i + 4]]) as u32;
-            let w = u16::from_be_bytes([head[i + 5], head[i + 6]]) as u32;
-            return (w > 0 && h > 0).then_some((w, h));
-        }
-        i += seg_len;
-    }
-    None
-}
-
 /// 把皮肤文件夹打成 .dskin 分发包，返回打包的文件数。
-/// 收集规则 / skip 清单 / zip 约定（Deflated + 正斜杠路径）与
-/// tools/pack-skin/src/main.rs 手工镜像——改动必须两边同步（镜像对拍脚本
-/// 已覆盖 skip 清单与体积上限）。
+/// 收集排除清单与体积上限来自 `skin-schema`（与 tools/pack-skin 同一份定义）；
+/// zip 约定（Deflated + 正斜杠路径）仍是两侧各自实现——改它要同步 pack-skin。
 /// 先过装载校验（manifest 合法 + entry 存在——打出去的包必须能装回来），
 /// 再经 .tmp 原子就位（中断不留半截包）。
 pub fn create_package(skin_dir: &Path, out_path: &Path, lang: &str) -> Result<usize, String> {
@@ -522,19 +436,6 @@ pub fn create_package(skin_dir: &Path, out_path: &Path, lang: &str) -> Result<us
     loader::load_skin_manifest(skin_dir)?;
     // 创作者自带预览图的尺寸上限与安装侧同口径：打包即拦，不等到装回
     check_preview_limits(skin_dir, lang)?;
-
-    // settings.json* 是用户的设置值数据（运行时生成），不打进分发包；
-    // *.dskin 是旧打包产物防滚进新包。比较大小写不敏感（全小写常量）
-    const SKIP_FILES: [&str; 6] = [
-        ".ds_store",
-        "thumbs.db",
-        "desktop.ini",
-        "settings.json",
-        "settings.json.bak",
-        "settings.json.tmp",
-    ];
-    // 版本控制与依赖目录不属于皮肤资源
-    const SKIP_DIRS: [&str; 3] = [".git", ".svn", "node_modules"];
 
     fn collect(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
@@ -550,7 +451,7 @@ pub fn create_package(skin_dir: &Path, out_path: &Path, lang: &str) -> Result<us
             } else if p.is_file() {
                 if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
                     let lower = name.to_ascii_lowercase();
-                    if SKIP_FILES.contains(&lower.as_str()) || lower.ends_with(".dskin") {
+                    if skin_schema::is_excluded_package_file(&lower) {
                         // 子目录里出现排除条目多半是误放（pack-skin 会提示）——
                         // 应用侧无终端，记日志
                         if dir != base {
@@ -734,6 +635,8 @@ impl Drop for TempDirGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // 探尺寸的两个子函数只在测试里被直接调用
+    use skin_schema::{jpeg_dimensions, png_dimensions};
 
     fn unique_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

@@ -29,6 +29,7 @@ jobs:
       - name: Rust fmt check
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml --check
+          cargo fmt --manifest-path tools/skin-schema/Cargo.toml --check
           cargo fmt --manifest-path tools/pack-skin/Cargo.toml --check
       # 静态检查门禁：双 crate 零告警基线（2026-09 摸底 67→0 修毕），新告警即失败。
       # 注意：stable 升级会带新 lint（如 1.98 的 chunks_exact_to_as_chunks 曾红 CI）——
@@ -36,12 +37,13 @@ jobs:
       - name: Rust clippy
         run: |
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path tools/skin-schema/Cargo.toml --all-targets -- -D warnings
           cargo clippy --manifest-path tools/pack-skin/Cargo.toml --all-targets -- -D warnings
       - name: Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
-      # AGENTS.md 约定 #2 的护栏：pack-skin 镜像漂移即失败（字段/上限/校验函数
-      # 对拍），再编译一次证明可构建
-      - name: pack-skin mirror check
-        run: python tools/check-pack-skin-mirror.py
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo test --manifest-path tools/skin-schema/Cargo.toml
+      # 清单契约由 tools/skin-schema 单点承载（宿主与 pack-skin 同依赖它），
+      # 不存在需要人肉对拍的镜像；这里只证明打包端可构建。
       - name: pack-skin builds
         run: cargo build --release --manifest-path tools/pack-skin/Cargo.toml

@@ -116,7 +116,8 @@ npm run tauri build
 │   └── driftlet.d.ts         # 桥与全部命令的类型定义（编辑器自动补全）
 ├── tools/
 │   ├── pack-skin.exe     # 皮肤打包工具（免安装，生成 .dskin）
-│   └── pack-skin/        # 打包工具源码（Rust）
+│   ├── pack-skin/        # 打包工具源码（Rust）
+│   └── skin-schema/      # 皮肤清单与打包契约的唯一事实源（宿主与 pack-skin 共用）
 └── docs/                 # 开发文档
     ├── 皮肤开发指南.md    # 皮肤创作者接口文档与规范
     ├── skin-development-guide.md   # 皮肤开发指南（英文对照）

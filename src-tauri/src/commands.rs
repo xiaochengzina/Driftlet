@@ -3959,7 +3959,8 @@ pub fn clear_app_log(window: tauri::WebviewWindow) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skin::types::{SkinSettingDef, SkinSettingKind, SkinSettingOption};
+    use crate::skin::types::{SkinSettingDef, SkinSettingKind};
+    use skin_schema::SkinSettingOption;
 
     /// 用户协议双语言文件（安装器许可页 LicenseLangString + 关于页
     /// get_user_agreement 的同一对事实源）：防拆错/防 BOM 丢失/防串语言
@@ -4103,8 +4104,8 @@ mod tests {
     fn clamps_zoom() {
         assert_eq!(clamp_zoom(1.0), 1.0);
         assert_eq!(clamp_zoom(0.9), 0.9);
-        assert_eq!(clamp_zoom(0.1), crate::skin::types::MIN_ZOOM);
-        assert_eq!(clamp_zoom(5.0), crate::skin::types::MAX_ZOOM);
+        assert_eq!(clamp_zoom(0.1), skin_schema::MIN_ZOOM);
+        assert_eq!(clamp_zoom(5.0), skin_schema::MAX_ZOOM);
         assert_eq!(clamp_zoom(f64::NAN), 1.0);
         assert_eq!(clamp_zoom(f64::INFINITY), 1.0);
     }
