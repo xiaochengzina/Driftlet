@@ -1,11 +1,10 @@
-// @ts-check
 /**
- * layouts.js — 布局方案面板（保存/应用/覆盖/重命名/删除命名布局）
+ * layouts.ts — 布局方案面板（保存/应用/覆盖/重命名/删除命名布局）
  *
  * 布局 = 加载集 + 各皮肤几何（位置/尺寸）+ 显隐（语义边界：皮肤行为配置
  * 不归布局管，仍归各皮肤 skin_settings 自管）。骨架 = 功能面板模板
  * （panel-head/副题/右上角 × + panel-body）；
- * 遮罩/Esc 小工具与 confirm 系同源（dom.js）。
+ * 遮罩/Esc 小工具与 confirm 系同源（dom.ts）。
  *
  * 面板结构：panel-head（标题 + 副题 + ×）→ 保存区（名称输入 + 存档主钮，
  * 全板唯一 primary）→ 方案清单（名称 + 皮肤数弱签 + 应用普通钮 + 覆盖/
@@ -15,6 +14,7 @@
  */
 import API from './api';
 import showToast from './toast';
+import type { ToastType } from './toast';
 import { t } from './i18n';
 import { esc, escAttr, confirmDialog, bindEsc, closeOnMaskClick, $, $input, $button, closestEl, elOf, formOf } from './dom';
 
@@ -29,31 +29,19 @@ const ICON_CHECK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" 
 const ICON_X = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
 export default class LayoutPanel {
-  /** @type {(() => void) | undefined} */
-  onApplied = undefined;
-  /** @type {HTMLElement | null} */
-  overlay = null;
-  /** @type {LayoutPreset[]} */
-  layouts;
-  /** @type {(() => void) | null} */
-  _unbindEsc = null;
-  /** @type {string | null} */
-  _renamingId = null;
-  /** @type {boolean} */
-  _noAnim;
-  /**
-   * @param {{ onApplied?: () => void }} [opts] 应用方案成功后回调（app.js 刷新列表与徽标）
-   */
-  constructor({ onApplied } = {}) {
-    // 应用方案成功后的回调（app.js 用于刷新皮肤列表与徽标）
+  /** 应用方案成功后的回调（app.ts 用于刷新皮肤列表与徽标） */
+  onApplied: (() => void) | undefined = undefined;
+  overlay: HTMLElement | null = null;
+  layouts: LayoutPreset[] = [];
+  _unbindEsc: (() => void) | null = null;
+  _renamingId: string | null = null;
+  _noAnim = false;
+
+  constructor({ onApplied }: { onApplied?: () => void } = {}) {
     this.onApplied = onApplied;
-    this.overlay = null;
-    this.layouts = [];
-    this._unbindEsc = null;
-    this._renamingId = null;
   }
 
-  close() {
+  close(): void {
     this._unbindEsc?.();
     this._unbindEsc = null;
     this.overlay?.remove();
@@ -62,7 +50,7 @@ export default class LayoutPanel {
     this._noAnim = false;
   }
 
-  async open() {
+  async open(): Promise<void> {
     this.close();
     const config = await API.getAppConfig().catch(() => null);
     this.layouts = Array.isArray(config?.layouts) ? config.layouts : [];
@@ -73,7 +61,7 @@ export default class LayoutPanel {
   // 已落盘，失败时从 config 重拉对齐）。重绘换 DOM 但属「已在场」更新：
   // 标记 no-anim 让 render 摘掉遮罩淡入——否则每次操作都重演入场动画，
   // 视觉上即「窗口重新打开闪一下」（实机反馈）
-  rerender(keepName = true) {
+  rerender(keepName = true): void {
     const nameValue = keepName ? (this.overlay ? $input('#layout-name-input', this.overlay) : null)?.value : '';
     this.overlay?.remove();
     this._unbindEsc?.();
@@ -85,12 +73,12 @@ export default class LayoutPanel {
     }
   }
 
-  async resyncFromConfig() {
+  async resyncFromConfig(): Promise<void> {
     const config = await API.getAppConfig().catch(() => null);
     this.layouts = Array.isArray(config?.layouts) ? config.layouts : this.layouts;
   }
 
-  render() {
+  render(): void {
     const overlay = document.createElement('div');
     // 首开淡入照常；面板内 rerender 置 _noAnim，遮罩动画不再重演
     overlay.className = 'confirm-overlay' + (this._noAnim ? ' no-anim' : '');
@@ -140,8 +128,11 @@ export default class LayoutPanel {
     const list = $('.layout-list', overlay);
     // 行操作（事件委托）
     list.addEventListener('click', (e) => {
-      const btn = closestEl(elOf(e), '[data-act]');
-      if (!btn) return;
+      // 行内 [data-act] 全是 <button>（apply/overwrite/rename/delete 与
+      // 重命名 ✓/✕）；实例检查代替 cast，忙态禁用与 dataset 都按按钮取
+      const hit = closestEl(elOf(e), '[data-act]');
+      if (!(hit instanceof HTMLButtonElement)) return;
+      const btn = hit;
       const id = closestEl(btn, '.layout-row')?.dataset.layoutId;
       if (!id) return;
       if (btn.dataset.act === 'apply') this.apply(id, btn);
@@ -168,14 +159,15 @@ export default class LayoutPanel {
       if (elOf(e).classList.contains('layout-rename-input')) {
         // 焦点移向 ✓/✕ 时交给按钮的 click 处理——否则 blur 先触发一次
         // 提交，点 ✕ 取消也会先把名字存上（顺序坑）
-        if (/** @type {HTMLElement | null} */ (e.relatedTarget)?.closest('.layout-icon-btn')) return;
+        const to = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null;
+        if (to?.closest('.layout-icon-btn')) return;
         const id = closestEl(elOf(e), '.layout-row')?.dataset.layoutId;
         if (id && this._renamingId === id) this.commitRename(id, formOf(e).value);
       }
     });
   }
 
-  renderRow(l) {
+  renderRow(l: LayoutPreset): string {
     if (this._renamingId === l.id) {
       // 重命名态：输入框 + 显式 ✓/✕（裸输入框无可见提交路径——Enter/blur
       // 提交、Esc 取消是盲操作，实机评审定案补两钮；图标用官方 check/x）
@@ -203,7 +195,7 @@ export default class LayoutPanel {
   // 操作期忙态：禁用按钮防连点；文字钮（应用/保存）换行内文案，
   // 图标钮只禁用。成功后 rerender 重建 DOM，失败走 finally 还原——
   // 以 isConnected 判别（按钮仍在面板里才还原文案/禁用态）
-  _setBusy(btn, text) {
+  _setBusy(btn: HTMLButtonElement | null, text: string | null): void {
     if (!btn) return;
     if (text) {
       const label = $('span', btn) || btn;
@@ -213,7 +205,7 @@ export default class LayoutPanel {
     btn.disabled = true;
   }
 
-  _restoreBtn(btn) {
+  _restoreBtn(btn: HTMLButtonElement | null): void {
     if (!btn?.isConnected) return;
     if (btn.dataset.origText != null) {
       const label = $('span', btn) || btn;
@@ -223,7 +215,7 @@ export default class LayoutPanel {
     btn.disabled = false;
   }
 
-  async saveCurrent(name, btn) {
+  async saveCurrent(name: string, btn: HTMLButtonElement | null): Promise<void> {
     const trimmed = (name || '').trim();
     if (!trimmed) {
       this.showToast(t('layout.nameRequired'), 'error');
@@ -243,7 +235,7 @@ export default class LayoutPanel {
     }
   }
 
-  async apply(id, btn) {
+  async apply(id: string, btn: HTMLButtonElement | null): Promise<void> {
     const layout = this.layouts.find(l => l.id === id);
     if (!layout) return;
     this._setBusy(btn, t('layout.applying'));
@@ -266,7 +258,7 @@ export default class LayoutPanel {
   // 覆盖方案（不可逆替换已有布置 → 单次确认弹窗：覆盖是行内幽灵图标钮，
   // 误触易发，确认后才执行）。蓝色警示（primary）而非红色危险（danger）
   // ——覆盖不删任何文件，红留给真删除
-  confirmOverwrite(id, btn) {
+  confirmOverwrite(id: string, btn: HTMLButtonElement | null): void {
     const layout = this.layouts.find(l => l.id === id);
     if (!layout) return;
     const count = Object.keys(layout.skins || {}).length;
@@ -279,7 +271,7 @@ export default class LayoutPanel {
     });
   }
 
-  async overwrite(id, btn) {
+  async overwrite(id: string, btn: HTMLButtonElement | null): Promise<void> {
     const layout = this.layouts.find(l => l.id === id);
     if (!layout) return;
     this._setBusy(btn, null);
@@ -296,7 +288,7 @@ export default class LayoutPanel {
     }
   }
 
-  startRename(id) {
+  startRename(id: string): void {
     this._renamingId = id;
     this.rerender();
     const input = (this.overlay ? $input('.layout-rename-input', this.overlay) : null);
@@ -305,7 +297,7 @@ export default class LayoutPanel {
 
   // 提交重命名：空名/未变 = 取消；否则本地更新 + 整体写回（set_layouts 同
   // 分组哲学：前端持有完整状态，任何组操作后整体回写）
-  async commitRename(id, name) {
+  async commitRename(id: string | undefined, name: string): Promise<void> {
     const layout = this.layouts.find(l => l.id === id);
     const trimmed = (name || '').trim();
     this._renamingId = null;
@@ -323,7 +315,7 @@ export default class LayoutPanel {
     this.rerender();
   }
 
-  confirmDelete(id) {
+  confirmDelete(id: string): void {
     const layout = this.layouts.find(l => l.id === id);
     if (!layout) return;
     confirmDialog({
@@ -347,7 +339,7 @@ export default class LayoutPanel {
     });
   }
 
-  showToast(msg, type) {
+  showToast(msg: string, type?: ToastType): void {
     showToast(msg, type);
   }
 }
