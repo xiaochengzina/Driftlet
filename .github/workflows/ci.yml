@@ -5,6 +5,14 @@ on:
     branches: [main]  # 单仓库：开发、发布都在这条线上
   pull_request:
 
+# 同一分支上连推多笔时只保留最后一笔：旧的在飞作业自动取消。
+# 注意动机不是省配额——本仓库是 public，GitHub 对公开仓库的 runner 分钟数不限量；
+# 省的是排队时间与并发作业位（免费计划并发作业有上限，且全量一次约 5.8 分钟）。
+# cancel-in-progress 只会砍掉未跑完的旧作业，跑完的那次结论不受影响。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: windows-latest # build.rs 要嵌 Windows 清单资源，必须 Windows runner
