@@ -1,8 +1,7 @@
-// @ts-check
 /**
- * settings.js — 设置面板（页签布局，与皮肤编辑器 cfg-tabs 同一套视觉：
+ * settings.ts — 设置面板（页签布局，与皮肤编辑器 cfg-tabs 同一套视觉：
  *               通用[自启动/更新检测/标题栏警告标识] + 外观[主题/语言] + 高级[备份/日志/开发模式]）
- *               （全局快捷键设置已迁入专注模式面板，见 focus.js）
+ *               （全局快捷键设置已迁入专注模式面板，见 focus.ts）
  */
 import API from './api';
 import showToast from './toast';
@@ -11,45 +10,31 @@ import { esc, escAttr, confirmDialog, dispName, $, $$, $input, $button, inputOf 
 import { renderPermChipsHTML } from './perms';
 
 // 当前打开的设置面板实例（供语言切换后原地重绘；关闭时清空）
-let openSettings = null;
+let openSettings: Settings | null = null;
 
 /** 语言切换后重绘已打开的设置面板（未打开则无操作） */
-export function refreshOpenSettings() {
+export function refreshOpenSettings(): void {
   if (!openSettings) return;
   // 重绘直接丢弃旧 DOM、不经过 close() 的清理
   document.getElementById('settings-overlay')?.remove();
   openSettings.render();
 }
 
-export default class Settings {
-  /** @type {boolean} */
-  autostart;
-  /** @type {string} */
-  theme;
-  /** @type {boolean} */
-  hotReload;
-  /** @type {boolean} */
-  updateCheck;
-  /** @type {boolean} */
-  titlebarWarnings;
-  /** @type {boolean} */
-  pauseRenderingHidden;
-  /** @type {boolean} */
-  shareRendererProcess;
-  /** @type {string} */
-  activeTab;
-  constructor() {
-    this.autostart = false;
-    this.theme = 'auto';
-    this.hotReload = false;
-    this.updateCheck = true;
-    this.titlebarWarnings = true;
-    this.pauseRenderingHidden = true;
-    this.shareRendererProcess = false;
-    this.activeTab = 'general';
-  }
+/** 设置面板的三张页签（data-tab 的取值域） */
+type SettingsTab = 'general' | 'appearance' | 'advanced';
+const TABS: SettingsTab[] = ['general', 'appearance', 'advanced'];
 
-  async open() {
+export default class Settings {
+  autostart = false;
+  theme = 'auto';
+  hotReload = false;
+  updateCheck = true;
+  titlebarWarnings = true;
+  pauseRenderingHidden = true;
+  shareRendererProcess = false;
+  activeTab: SettingsTab = 'general';
+
+  async open(): Promise<void> {
     // Load current state
     this.autostart = await API.getAutostart().catch(() => false);
     const config = await API.getAppConfig().catch(() => null);
@@ -66,7 +51,7 @@ export default class Settings {
     this.render();
   }
 
-  render() {
+  render(): void {
     // 防叠开：已有面板（可能来自另一实例）先移除
     if (document.getElementById('settings-overlay')) {
       document.getElementById('settings-overlay').remove();
@@ -211,7 +196,10 @@ export default class Settings {
     // 页签切换（与皮肤编辑器 cfg-tabs 同一模式：按钮 active + 页 display）
     $$('.cfg-tab', overlay).forEach(btn => {
       btn.onclick = () => {
-        this.activeTab = btn.dataset.tab;
+        // 页签键按面板里真实存在的三档校验，不硬 cast 三元组
+        const next = TABS.find((x) => x === btn.dataset.tab);
+        if (!next) return;
+        this.activeTab = next;
         $$('.cfg-tab', overlay).forEach(b => b.classList.toggle('active', b === btn));
         $$('.settings-page', overlay).forEach(page => {
           page.style.display = page.dataset.page === this.activeTab ? '' : 'none';
@@ -290,8 +278,9 @@ export default class Settings {
     $$('.theme-btn[data-theme]', overlay).forEach(btn => {
       btn.onclick = async () => {
         if (themeBusy) return; // 连点串行化：UI 态由最后 resolve 者定、后端由最后落盘写定，会分叉
-        themeBusy = true;
         const theme = btn.dataset.theme;
+        if (!theme) return;
+        themeBusy = true;
         try {
           await API.setTheme(theme);
           applyTheme(theme);
@@ -311,7 +300,7 @@ export default class Settings {
     $$('.theme-btn[data-lang]', overlay).forEach(btn => {
       btn.onclick = () => {
         const lang = btn.dataset.lang;
-        if (lang === getLang()) return;
+        if (!lang || lang === getLang()) return;
         applyLang(lang);
         showToast(t('settings.langSwitched'), 'success');
       };
@@ -399,7 +388,7 @@ export default class Settings {
           </div>`).join('');
       // 选中态在弹窗外的可变对象上跟踪：confirmDialog 确认即销毁 overlay，
       // onConfirm 时 DOM 已不可查
-      const sel = { total: info.skins.length, ids: info.skins.map(s => s.id) };
+      const sel: { total: number; ids: string[] } = { total: info.skins.length, ids: info.skins.map(s => s.id) };
       confirmDialog({
         title: t('settings.backupImportTitle'),
         bodyHtml: `${t('settings.backupImportBody')}
@@ -451,8 +440,11 @@ export default class Settings {
       const hintEl = (cOverlay ? $('#backup-import-hint', cOverlay) : null);
       const confirmBtn = (cOverlay ? $button('.confirm-btn:not(.cancel)', cOverlay) : null);
       const syncSel = () => {
-        const boxes = [...$$('.backup-skin-check', cOverlay)].map((b) => /** @type {HTMLInputElement} */ (b));
-        sel.ids = boxes.filter(b => b.checked).map(b => b.dataset.skinId);
+        const boxes = $$('.backup-skin-check', cOverlay)
+          .filter((b): b is HTMLInputElement => b instanceof HTMLInputElement);
+        const ids: string[] = [];
+        for (const b of boxes) if (b.checked && b.dataset.skinId) ids.push(b.dataset.skinId);
+        sel.ids = ids;
         if (hintEl) {
           hintEl.textContent = sel.ids.length === boxes.length
             ? t('settings.backupImportHint')
@@ -464,7 +456,9 @@ export default class Settings {
       (cOverlay ? $$('.backup-select-toggle', cOverlay) : null).forEach(btn => btn.addEventListener('click', (e) => {
         e.preventDefault();
         const on = btn.dataset.act === 'all';
-        $$('.backup-skin-check', cOverlay).forEach((b) => { /** @type {HTMLInputElement} */ (b).checked = on; });
+        $$('.backup-skin-check', cOverlay).forEach((b) => {
+          if (b instanceof HTMLInputElement) b.checked = on;
+        });
         syncSel();
       }));
     };
@@ -491,15 +485,15 @@ export default class Settings {
  *   06:00 – 17:59 → light (day)
  *   18:00 – 05:59 → dark (night)
  */
-function timeBasedTheme() {
+function timeBasedTheme(): 'light' | 'dark' {
   const hour = new Date().getHours();
   return (hour >= 6 && hour < 18) ? 'light' : 'dark';
 }
 
 // Check every 5 minutes for time transition
-let _themeCheckInterval = null;
+let _themeCheckInterval: number | null = null;
 
-export function applyTheme(theme) {
+export function applyTheme(theme: string): void {
   if (theme === 'auto') {
     document.documentElement.setAttribute('data-theme', timeBasedTheme());
   } else {
@@ -507,18 +501,18 @@ export function applyTheme(theme) {
   }
 }
 
-export async function initTheme() {
+export async function initTheme(): Promise<void> {
   // Periodic check for time-based auto theme
   if (!_themeCheckInterval) {
     _themeCheckInterval = setInterval(async () => {
-      const config = await API.getAppConfig().catch(() => ({ theme: 'auto' }));
-      if (!config.theme || config.theme === 'auto') {
+      const config = await API.getAppConfig().catch(() => null);
+      if (!config?.theme || config.theme === 'auto') {
         applyTheme('auto');
       }
     }, 5 * 60 * 1000); // every 5 minutes
   }
 
   // Load saved theme
-  const config = await API.getAppConfig().catch(() => ({ theme: 'auto' }));
-  applyTheme(config.theme || 'auto');
+  const config = await API.getAppConfig().catch(() => null);
+  applyTheme(config?.theme || 'auto');
 }
