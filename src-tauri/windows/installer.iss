@@ -1,11 +1,16 @@
 ; Driftlet — Inno Setup 6 安装脚本
 ;
-; 状态：**第 2 笔**——骨架 + WebView2 闸门（[Code] 的 PrepareToInstall）。尚未接进
-; 任何工作流——CI 与 Release 仍走 NSIS（tauri-cli 2.11.4 的 Windows 目标只有
-; msi|nsis，Inno 必须自己调 ISCC）。
-; 后续笔次补：离线包内嵌完整运行时的分支、更新链路的静默参数与退出码（静默调用
-; 必须带 /SUPPRESSMSGBOXES，理由见 [Code] 段头）、卸载时清数据钩子（对应现在
-; installer.nsi 的 8 处自定义）。
+; 状态：**第 3 笔**——骨架 + WebView2 闸门（[Code] 的 PrepareToInstall，含标准/离线
+; 两档）+ 安装档位对齐 NSIS 的 per-user 现状。尚未接进任何工作流——CI 与 Release
+; 仍走 NSIS（tauri-cli 2.11.4 的 Windows 目标只有 msi|nsis，Inno 必须自己调 ISCC）。
+; 离线档只做了"能编 + 非法档位被闸住"，真机链路待微软离线运行时到手后验
+; （本机 go.microsoft.com 当时整站不通）：runas 提权臂、~205MB 载荷的实际压缩
+; 开销（现在写死 lzma2/max，对已压缩的运行时包大概率是白烧 CI 分钟）都要现测。
+; 后续笔次补：更新链路的静默参数与退出码（静默调用必须带 /SUPPRESSMSGBOXES，
+; 理由见 [Code] 段头）、卸载时清数据钩子（对应现在 installer.nsi 的 8 处自定义）、
+; 以及 NSIS→Inno 的存量迁移：两者卸载键不同（NSIS 写 Uninstall\Driftlet，
+; Inno 写 Uninstall\com.driftlet.app_is1），直接装上去的机器会并存两条卸载入口
+; 且留着旧的 unins000.exe，收尾那笔要定处理方式。
 ;
 ; 路径都相对本文件（src-tauri\windows\）。
 ;
@@ -30,22 +35,35 @@
 #define ReleaseExe "..\target\release\driftlet.exe"
 
 ; --- WebView2 闸门参数（#ifndef 便于用 ISCC /D 覆盖做分支测试）---
-; 地板版本 = tauri 渲染进 installer.nsi 的 MINIMUMWEBVIEW2VERSION 实测值，
-; 两条产品线的安装包必须同口径，改这里要同步看 NSIS 侧。
+; 地板版本 = tauri 渲染进 installer.nsi 的 MINIMUMWEBVIEW2VERSION 实测值
+; （target/release/nsis/x64/installer.nsi:60），两条产品线必须同口径。
 #ifndef WV2Floor
   #define WV2Floor "111.0.0.0"
 #endif
-; 微软在线引导程序（EverGreen bootstrapper，实测 1,993,952 字节，
-; sha256 前缀 aa0d34bc；取法见 tools/fetch-wv2.ps1）。
-; 标准包内嵌它而不是安装时下载：Inno 的下载要走 TDownloadWizardPage
-; （静默模式行为另验），且微软 fwlink 指向的版本会变、钉不住哈希；
-; 内嵌 1.9MB 换来的是"引导这一步本身不依赖网络"，运行时尚需联网拉。
-#ifndef WV2Bootstrapper
-  #define WV2Bootstrapper "..\target\wv2\MicrosoftEdgeWebview2Setup.exe"
+; 载荷档位二选一，对齐 tauri 的 install_webview2_mode：
+;   bootstrapper = 标准包，内嵌微软在线引导程序（实测 1,993,952 字节，
+;                  sha256 前缀 aa0d34bc）；运行时仍由引导程序联网拉。
+;   offline      = 离线包，内嵌完整 EverGreen 运行时安装器（~205MB 量级，
+;                  CI 侧 NSIS 离线版实测 +210MB），无网机器也能装上运行时。
+; 标准包选内嵌引导而不是安装时下载：Inno 的下载要另接 TDownloadWizardPage，
+; 且微软 fwlink 指向的版本会变、钉不住哈希。实测代价：同一份脚本，不内嵌
+; 6,543,412 字节 → 内嵌 8,415,966 字节（+1,872,554）。
+#ifndef WV2Mode
+  #define WV2Mode "bootstrapper"
 #endif
-#define Wv2AbsPath AddBackslash(SourcePath) + WV2Bootstrapper
-#if FileExists(Wv2AbsPath) == False
-  #error WebView2 引导程序不存在，先跑 tools\fetch-wv2.ps1 取到 src-tauri\target\wv2\
+#if WV2Mode == "offline"
+  #define WV2PayloadName "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+  #define WV2Offline "True"
+#elif WV2Mode == "bootstrapper"
+  #define WV2PayloadName "MicrosoftEdgeWebview2Setup.exe"
+  #define WV2Offline "False"
+#else
+  #error WV2Mode 只能是 bootstrapper 或 offline
+#endif
+#define WV2Payload "..\target\wv2\" + WV2PayloadName
+#define WV2PayloadAbs AddBackslash(SourcePath) + WV2Payload
+#if FileExists(WV2PayloadAbs) == False
+  #error WebView2 载荷不存在，先跑 tools\fetch-wv2.ps1（离线档加 -Offline）取到 src-tauri\target\wv2\
 #endif
 
 [Setup]
@@ -57,7 +75,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#RepoUrl}
 AppSupportURL={#RepoUrl}/issues
 AppUpdatesURL={#RepoUrl}/releases
-DefaultDirName={autopf}\{#MyAppName}
+DefaultDirName={localappdata}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 ; 现代向导（这正是换 Inno 要拿掉的旧观感：NSIS 的许可正文框是 RichEdit20W，
@@ -68,10 +86,16 @@ SolidCompression=yes
 ; 只出 x64：与现有 NSIS 产物同口径（tauri.conf 的 bundle 也只打 x64）
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; 安装模式口径（维护者定案）：保持"装到哪、数据就跟到哪"，**不引入 per-user
-; 双模式**——那会改变一部分人的数据落点，等于开一条迁移路径。
-; 受保护目录（Program Files 等）由应用自身的 resolve_portable_dir 回退 %APPDATA%。
-PrivilegesRequired=admin
+; 安装模式口径（维护者定案 A）：保持"装到哪、数据就跟到哪"，**不引入
+; per-machine/per-user 双模式**——那会改变一部分人的数据落点，等于开一条迁移路径。
+; 档位不是随手选的，对齐现有 NSIS 产物：tauri.conf 没写 installMode，渲染出的
+; installer.nsi 里 INSTALLMODE="currentUser"（:40）→ RequestExecutionLevel user
+; （:111）→ 默认落点 $LOCALAPPDATA\Driftlet（:678）。
+; 若这里写 admin + {autopf}，exe 落在 Program Files，而 lib.rs:855 对受保护根
+; **不探针直接回退 %APPDATA%**（提权态探针会误判可写，2026-09 审查 F1），老用户
+; 升级后皮肤与设置集体"消失"——数据还在盘上，只是换了根。
+; 非提权安装也让 WebView2 离线运行时的 runas 提权分支成为必需（见 [Code] 的离线臂）。
+PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\driftlet.exe
 UninstallDisplayName={#MyAppName}
 SetupIconFile=..\icons\icon.ico
@@ -117,7 +141,7 @@ Source: "..\..\examples\isles-weather\*";   DestDir: "{app}\bundled-skins\isles-
 Source: "..\..\examples\isles-timer\*";     DestDir: "{app}\bundled-skins\isles-timer";     Flags: ignoreversion recursesubdirs createallsubdirs
 ; WebView2 在线引导程序：dontcopy = 不落到 {app}，只在 [Code] 里按需解到 {tmp}，
 ; 安装结束由 Inno 连 {tmp} 一起删（对齐 NSIS 自定义⑥「载荷用完即删」）
-Source: "{#WV2Bootstrapper}"; Flags: dontcopy
+Source: "{#WV2Payload}"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\driftlet.exe"
@@ -127,6 +151,13 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\driftlet.exe"; Tasks: deskt
 [Registry]
 ; ProgID 沿用 tauri 现有产物写下的 "Driftlet Skin Package"（含空格），
 ; 否则升级机上会同时存在两套关联，双击 .dskin 的归属不确定
+;
+; 非提权安装下 HKA 的实际落点已实测（测试副本用 .dskintest + 独立 ProgID 跑完整
+; 装/卸一轮）：Administrative install mode: No → 键全落在 HKCU\Software\Classes，
+; HKLM 侧不产生任何东西，与 NSIS 的 per-user 产物同根。
+; 卸载用 uninsdeletevalue 而不是 uninsdeletekey：实测卸完会留下一个默认值为空的
+; .dskin 子键——这是可接受的，因为 deletekey 会连用户或其他程序在该扩展下写的
+; OpenWith* 一起删掉，我们并不独占这个扩展。
 Root: HKA; Subkey: "Software\Classes\.dskin"; ValueType: string; ValueName: ""; ValueData: "Driftlet Skin Package"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Driftlet Skin Package"; ValueType: string; ValueName: ""; ValueData: "Driftlet Skin Package"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Driftlet Skin Package\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\dskin.ico"
@@ -160,7 +191,8 @@ const
   WV2_CLIENTS = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\';
   WV2_UPDATER = 'SOFTWARE\Microsoft\EdgeUpdate';
   WV2_FLOOR   = '{#WV2Floor}';
-  WV2_BOOTSTRAPPER = 'MicrosoftEdgeWebview2Setup.exe';
+  WV2_PAYLOAD = '{#WV2PayloadName}';
+  WV2_OFFLINE = {#WV2Offline};
 
 function Wv2Part(const V: String; Idx: Integer): Integer;
 var
@@ -243,6 +275,35 @@ begin
          SW_HIDE, ewWaitUntilTerminated, R);
 end;
 
+function Wv2Silent: Boolean;
+var
+  T: String;
+begin
+  // Inno 的 [Code] 没有 IsSilent / WizardSilent（实测标识符不存在），只能读自己的命令行
+  T := GetCmdTail;
+  Result := (Pos('/SILENT', T) > 0) or (Pos('/VERYSILENT', T) > 0);
+end;
+
+procedure Wv2RunPayload(var R: Integer);
+var
+  P: String;
+begin
+  ExtractTemporaryFile(WV2_PAYLOAD);
+  P := AddBackslash(ExpandConstant('{tmp}')) + WV2_PAYLOAD;
+  // 离线运行时是 per-machine 组件，而本脚本按定案 A 跑非提权安装（见 [Setup]
+  // 的安装模式口径），/silent 下它无法自提权升运行时——NSIS 自定义⑦的实机报错是
+  // -2147219416 / 0x80040828。所以离线档的交互场景一律 runas 弹 UAC；已提权时
+  // runas 不弹框、与 Exec 等价，故不设 IsAdminLoggedOn 判定分支（同 NSIS 的结论）。
+  // 静默上下文保持 Exec：自动化部署不该半路弹 UAC，且那种上下文通常已是管理员。
+  // 引导程序（bootstrapper 档）两种模式都无此问题：提权由 EdgeUpdate 服务代劳。
+  if WV2_OFFLINE and (not Wv2Silent) then
+    ShellExec('runas', P, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, R)
+  else
+    Exec(P, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, R);
+  // 自定义⑥「载荷用完即删」在 Inno 里由 {tmp} 兜住：dontcopy 解出的文件在
+  // Setup 退出时随 {tmp} 删除，中止安装也删，不需要显式 DeleteFile。
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Pv: String;
@@ -269,17 +330,13 @@ begin
   while Retry do
   begin
     Retry := False;
-    ExtractTemporaryFile(WV2_BOOTSTRAPPER);
-    // 引导程序无需 runas 分支：EdgeUpdate 服务代提权（NSIS 自定义⑦同款结论），
-    // 且本脚本 PrivilegesRequired=admin，安装器进程本身已提权
-    Exec(AddBackslash(ExpandConstant('{tmp}')) + WV2_BOOTSTRAPPER,
-         '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, R);
+    Wv2RunPayload(R);
     // 载荷报错 ≠ 没装上（自定义⑨：EdgeUpdate 被精简的机器上本体已装、仅注册步
     // 报错），一律先复验 pv 再判负
     Pv := Wv2Pv;
     if Wv2Ok(Pv, Fresh) then
     begin
-      Log('WebView2: 引导程序完成，pv=' + Pv);
+      Log('WebView2: 载荷执行完成，pv=' + Pv + ' rc=' + IntToStr(R));
       Break;
     end;
     Wv2ViaEdgeUpdater(R);
