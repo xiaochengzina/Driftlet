@@ -470,7 +470,11 @@ export default class SkinList {
   closeGroupMenu(): void {
     this._groupMenuEl?.remove();
     this._groupMenuEl = null;
-    (this.container ? $$('.group-more.open', this.container) : null).forEach(b => b.classList.remove('open'));
+    // 容器可能被外壳重绘换掉/尚未挂载，直接判空而不是 `(x ? … : null).forEach`
+    // ——后者在容器缺失时就是 null.forEach 抛错
+    if (this.container) {
+      $$('.group-more.open', this.container).forEach(b => b.classList.remove('open'));
+    }
   }
 
   render(): void {

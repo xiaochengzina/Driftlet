@@ -453,15 +453,20 @@ export default class Settings {
         }
         if (confirmBtn) confirmBtn.disabled = boxes.length > 0 && sel.ids.length === 0;
       };
-      (cOverlay ? $$('.backup-skin-check', cOverlay) : null).forEach(b => b.addEventListener('change', syncSel));
-      (cOverlay ? $$('.backup-select-toggle', cOverlay) : null).forEach(btn => btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        const on = btn.dataset.act === 'all';
-        $$('.backup-skin-check', cOverlay).forEach((b) => {
-          if (b instanceof HTMLInputElement) b.checked = on;
-        });
-        syncSel();
-      }));
+      // 接线必须整体挂在「审查浮层确实建起来了」这个前提上：原先写成
+      // `(cOverlay ? $$… : null).forEach(…)`，浮层缺失时等于 null.forEach
+      // 直接抛 TypeError（strictNullChecks 关掉才没被闸门看见）
+      if (cOverlay) {
+        $$('.backup-skin-check', cOverlay).forEach(b => b.addEventListener('change', syncSel));
+        $$('.backup-select-toggle', cOverlay).forEach(btn => btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          const on = btn.dataset.act === 'all';
+          $$('.backup-skin-check', cOverlay).forEach((b) => {
+            if (b instanceof HTMLInputElement) b.checked = on;
+          });
+          syncSel();
+        }));
+      }
     };
 
     const close = () => {
