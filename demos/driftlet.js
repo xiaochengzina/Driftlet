@@ -85,6 +85,12 @@ window.Driftlet = (() => {
     writeClipboardText: (text) => call('write_clipboard_text', { text }), // clipboard
     openExternal: (target) => call('open_external', { target }),    // URI 白名单：http(s) 目标 open_link 或 system；mailto/ms-settings 需 system；本地路径一律拒绝
     showNotification: (title, body) => call('show_notification', { title, body }), // notify（低危）
+    // 权限 print（低危）：把本皮肤自己的文档静默送打印机，全程不弹框。入参键名
+    // 就是命令契约（snake_case，跨版本不改，见指南 §5「静默打印」），故原样透传、
+    // 不做驼峰翻译；回执 'succeeded' | 'printer_unavailable'，运行时过旧、设备离线
+    // 或 30 秒内无回执一律 reject。与 window.print() 是同一条渲染路径，
+    // 本命令只替代「弹框 + 人点确认」那一段。限流 1 次/秒。
+    print: (options) => call('skin_print', options || {}),
     lockWorkstation: () => call('lock_workstation'),                // system（等同 Win+L）
     monitorOff: () => call('monitor_off'),                          // system（灭屏，任意输入唤醒）
     sleep: () => call('sleep'),                                     // system（系统进入睡眠）

@@ -263,6 +263,30 @@ interface DriftletWindowConfigInfo {
   height: number;
 }
 
+/**
+ * Driftlet.print 入参——键名就是命令契约（snake_case，跨版本不改），
+ * 封装层原样透传、不做驼峰翻译。全部可选：不给的项走驱动/系统默认。
+ */
+interface DriftletPrintOptions {
+  /** 纸宽 mm，需与 page_h_mm 同时落在 10–1000；缺省或越界不覆盖纸型 */
+  page_w_mm?: number;
+  /** 纸高 mm（同上） */
+  page_h_mm?: number;
+  /** 四边等距边距 mm，0–25.4，默认 0 */
+  margins_mm?: number;
+  /** 页面缩放 0.1–2.0，默认 1.0 */
+  scale?: number;
+  /** 份数 1–999，默认 1（一次调用即可打多页） */
+  copies?: number;
+  /** 打印机名；空/省略 = 系统默认。指名到不存在的设备回报 'printer_unavailable'，不会静默换一台 */
+  printer?: string;
+  /** 是否打印 CSS 背景，默认 false（标签/票据类别开：要印的线条请用边框或 SVG） */
+  background?: boolean;
+}
+
+/** 打印回执；运行时过旧、设备离线、缺纸、驱动挂死或 30 秒无回执 → reject */
+type DriftletPrintStatus = 'succeeded' | 'printer_unavailable';
+
 // ── driftlet.js 封装本体 ──
 
 declare const Driftlet: {
@@ -339,6 +363,15 @@ declare const Driftlet: {
   openExternal(target: string): Promise<void>;
   /** 权限 notify（低危）；title ≤64、body ≤256 字符（超长截断） */
   showNotification(title: string, body?: string): Promise<void>;
+  /**
+   * 权限 print（低危）：把本皮肤自己窗口的文档静默送打印机，全程不弹框。
+   * 印什么仍由页面决定——`@media print` 收版面、`@page` 定尺寸，与
+   * `window.print()` 同一条渲染路径，本命令只替代「弹框 + 人点确认」那一段。
+   * 键名即命令契约（见 DriftletPrintOptions）；页眉页脚恒关。
+   * 每皮肤限流 1 次/秒；需 WebView2 运行时 ≥ 1.0.1518.46，过旧会 reject
+   * （可按 hostVersion 判断或 catch 后回退 window.print()）。
+   */
+  print(options?: DriftletPrintOptions): Promise<DriftletPrintStatus>;
   /** 权限 system：锁定当前会话（等同 Win+L） */
   lockWorkstation(): Promise<void>;
   /** 权限 system：熄灭显示器（任意输入即唤醒，不是睡眠） */

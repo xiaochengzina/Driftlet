@@ -878,6 +878,8 @@ const status = await window.driftlet.invoke('skin_print', {
 // 'succeeded' | 'printer_unavailable'
 ```
 
+With `driftlet.js` that same call is `await Driftlet.print({ page_w_mm: 100, page_h_mm: 30 })` — keys spelled verbatim (the wrapper passes them straight through; camelCase works too, since Tauri accepts both spellings).
+
 - Argument keys are exactly those in the table below (they are the command's contract —
   they don't change between releases):
 
