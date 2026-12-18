@@ -160,11 +160,17 @@ Name: "en"; MessagesFile: "compiler:Default.isl"; LicenseFile: "installer-licens
 Name: "zh"; MessagesFile: "inno\ChineseSimplified.isl"; LicenseFile: "installer-license-zh.txt"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+; 桌面快捷方式不用 {cm:CreateDesktopIcon}：中文语言包里那条是
+; "创建桌面快捷方式(&D)"，助记键在「准备安装」页会渲染成尾部的 (D)。
+; 这里换成自写的无助记键文案，措辞其余部分与语言包一致。
+Name: "desktopicon"; Description: "{cm:TaskDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 ; 开机启动 = NSIS 自定义②（完成页那个默认勾选的复选框）。Inno 的完成页只渲染
 ; [Run] 的 postinstall 复选框，没有原生自定义项，所以这条落在「选择附加任务」页，
-; 语义与默认态一致、位置不同。默认勾选是 Inno 的缺省（不写 unchecked 即勾选）。
-Name: "autostart"; Description: "{cm:TaskAutostart}"
+; 语义与默认态一致、位置不同（维护者定案：就不折腾完成页）。
+; 默认勾选是 Inno 的缺省（不写 unchecked 即勾选）。
+; GroupDescription 不能省：没有分组的任务在「准备安装」页会顶格显示，和
+; 缩进在组下的桌面快捷方式排不齐，看着像个没有子项的组标题。
+Name: "autostart"; Description: "{cm:TaskAutostart}"; GroupDescription: "{cm:TaskGroupStartup}"
 
 [CustomMessages]
 ; [Code] 里给用户的文案（Inno 没有 NSIS 的 DetailPrint，进度只进 /LOG；
@@ -181,6 +187,13 @@ zh.Wv2FailOld=Microsoft Edge WebView2 仍低于要求的版本
 ; 老用户升级后看到的是同一条勾选
 en.TaskAutostart=Launch at login
 zh.TaskAutostart=开机自启动
+; 桌面快捷方式的自写版：去掉语言包 CreateDesktopIcon 里的 (&D) 助记键
+; （它在「准备安装」页会渲染成尾部的 (D)），其余措辞照抄语言包
+en.TaskDesktopIcon=Create a desktop shortcut
+zh.TaskDesktopIcon=创建桌面快捷方式
+; 分组头：措辞与标点都跟语言包的 AdditionalIcons 同形（zh 带全角冒号）
+en.TaskGroupStartup=Startup options:
+zh.TaskGroupStartup=启动选项：
 
 [Files]
 Source: "{#ReleaseExe}"; DestDir: "{app}"; Flags: ignoreversion
