@@ -53,7 +53,6 @@ rustfft = "6"
 windows = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Accessibility",
-  "Win32_System_LibraryLoader",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_UI_HiDpi",
@@ -83,7 +82,6 @@ windows = { version = "0.61", features = [
   "Win32_Storage_FileSystem",
   "Win32_System_Variant",
   "Win32_UI_Shell_PropertiesSystem",
-  "Win32_UI_Controls",
   "Win32_UI_Shell",
   "Win32_Globalization",
   "Win32_Foundation"
