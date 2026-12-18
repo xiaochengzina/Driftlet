@@ -527,7 +527,7 @@ FunctionEnd
 
 ;Languages
 {{#each languages}}
-!insertmacro MUI_LANGUAGE "{{this}}"
+!insertmacro MUI_LANGUAGEEX "${DRIFTLET_LANGDIR}" "{{this}}"   ; Driftlet customization: 平台原生 UI 字体（见 installer-hooks.nsh）
 {{/each}}
 !insertmacro MUI_RESERVEFILE_LANGDLL
 {{#each language_files}}
