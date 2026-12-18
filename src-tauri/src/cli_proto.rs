@@ -96,6 +96,43 @@ impl Op {
     pub fn parse(s: &str) -> Option<Op> {
         Op::ALL.iter().copied().find(|o| o.name() == s)
     }
+
+    /// 帮助表里的一行：`(参数写法, 一句话说明)`。
+    /// 帮助文本由这里派生，不在 cli.rs 另抄一份 op 清单——抄出来的第二份
+    /// 迟早和 dispatch 漂移（AGENTS 的单点约定同 packaging 那条理由）。
+    pub fn help_line(self) -> (&'static str, &'static str) {
+        match self {
+            Op::Status => (
+                "",
+                "实例快照：版本、管道名、语言、已加载皮肤、命令行控制是否已开启",
+            ),
+            Op::List => (
+                "[皮肤 id]",
+                "不带参数=皮肤清单（id/名称/版本/是否已加载）；带 id=该皮肤的设置项 schema 与有效值",
+            ),
+            Op::Load => ("<皮肤 id>", "把皮肤装到桌面上"),
+            Op::Unload => ("<皮肤 id>", "从桌面卸载皮肤"),
+            Op::Install => ("<.dskin 路径>", "安装皮肤包（路径相对你当前的工作目录）"),
+            Op::Remove => ("<皮肤 id>", "删除皮肤目录；已加载的先卸载。不可撤销"),
+            Op::ApplyLayout => ("<布局 id>", "套用命名布局方案"),
+            Op::SetSetting => (
+                "<皮肤 id> <设置 key> <值>",
+                "改皮肤设置；值按 JSON 写（数字/布尔/数组），裸词当文本",
+            ),
+            Op::BackupExport => (
+                "<目标 zip 路径>",
+                "把配置与皮肤打包导出。不可撤销（只是在磁盘新建一个文件）",
+            ),
+            Op::BackupImport => (
+                "<备份 zip 路径>",
+                "整体覆盖当前配置与皮肤。不可撤销——先自己 backup-export 一份",
+            ),
+            Op::Undo => (
+                "<undoId>",
+                "撤销上一次写操作（来自响应里的 undoId；进程内栈，重启即清空）",
+            ),
+        }
+    }
 }
 
 /// 稳定错误码：agent 按 code 分支，不解析人读文本。
@@ -207,6 +244,24 @@ mod tests {
             !Op::BackupImport.undoable(),
             "import 整体覆盖状态，不可撤销"
         );
+    }
+
+    /// 完备性：每个 op 都得给自己写一行帮助——帮助表由 Op::ALL 派生，漏写
+    /// 说明会让那行在 `--help` 里变成空白条目。
+    #[test]
+    fn every_op_has_help_line() {
+        for o in Op::ALL {
+            let (_args, desc) = o.help_line();
+            assert!(!desc.is_empty(), "{:?} has no help description", o);
+            // 占位符按 `<...>` 写（含空格的占位如 `<皮肤 id>` 也要成对）
+            assert_eq!(
+                _args.matches('<').count(),
+                _args.matches('>').count(),
+                "{:?} unbalanced placeholder: {}",
+                o,
+                _args
+            );
+        }
     }
 
     #[test]

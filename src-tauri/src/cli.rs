@@ -32,9 +32,15 @@ const HELP: &str = r#"driftlet pack —— 把皮肤文件夹打成 .dskin 分�
   -h, --help          显示本帮助
 "#;
 
-/// 命中 `pack` 子命令时返回进程退出码；其它情况返回 None（继续走 GUI 启动）。
+/// 命中子命令时返回进程退出码；返回 None 表示不是 CLI 调用——继续走 GUI 启动
+/// （**不能**把不认识的第一个参数当错误吞掉：双击 .dskin 启动时第一个参数就是路径）。
 pub fn dispatch(args: &[String]) -> Option<i32> {
     let first = args.first()?.to_ascii_lowercase();
+    if matches!(first.as_str(), "-h" | "--help" | "help") {
+        attach_console();
+        emit(&top_level_help());
+        return Some(0);
+    }
     // 控制面命令：连本机正在运行的实例，一问一答
     if crate::cli_proto::Op::parse(&first).is_some() {
         return Some(control(&first, &args[1..]));
@@ -43,6 +49,64 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         return None;
     }
     Some(run(&args[1..]))
+}
+
+/// 终端显示宽度（左对齐补空格用）。`{:width$}` 按字符数补，中文参数占位
+/// 符 `<皮肤 id>` 会算短一列，整张表就参差了。
+/// 近似规则：非 ASCII 一律按 2 列——本帮助里出现的宽字符只有中日韩与全角标点。
+fn display_width(s: &str) -> usize {
+    s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
+}
+
+/// 顶层帮助。op 表从 `cli_proto::Op::ALL` 派生——这里再手抄一份清单，
+/// 新增 op 时帮助就会静默漏项（dispatch 的 match 是穷尽的，帮助不是）。
+fn top_level_help() -> String {
+    use crate::cli_proto::{Op, Tier};
+    let mut out = String::from(
+        "driftlet —— 桌面皮肤/挂件平台。本可执行文件同时是 GUI 与命令行工具。\n\n\
+         打包皮肤：\n\
+         \x20 driftlet.exe pack <皮肤目录> [输出目录] [选项]    （详见 driftlet.exe pack --help）\n\n\
+         控制本机【正在运行】的实例（一行一问，进程不另起）：\n",
+    );
+    let rows: Vec<(String, &'static str, &str)> = Op::ALL
+        .iter()
+        .map(|op| {
+            let (args, desc) = op.help_line();
+            let head = if args.is_empty() {
+                op.name().to_string()
+            } else {
+                format!("{} {}", op.name(), args)
+            };
+            let tag = if op.tier() == Tier::Write {
+                "写"
+            } else {
+                "读"
+            };
+            (head, tag, desc)
+        })
+        .collect();
+    let col = rows
+        .iter()
+        .map(|(h, _, _)| display_width(h))
+        .max()
+        .unwrap_or(0)
+        + 2;
+    for (head, tag, desc) in &rows {
+        let pad = " ".repeat(col.saturating_sub(display_width(head)));
+        out.push_str(&format!("  {}{} [{}] {}\n", head, pad, tag, desc));
+    }
+    out.push_str(
+        "\n全局选项：\n\
+         \x20 --json              输出单行 JSON（ok / data / error.code），给脚本与 agent 用\n\
+         \x20 -h, --help          显示本帮助\n\n\
+         权限口径：\n\
+         \x20 [读] 任何时候可用；[写] 需要先在管理器「设置 → 通用」打开\n\
+         \x20 「允许命令行控制本机 Driftlet」（默认关）。开着即向本机以你的身份\n\
+         \x20 运行的任何进程开放全部写操作，含 backup-import 的整体覆盖。\n\n\
+         鉴权：启动时在配置目录写 cli.token（仅当前用户可读），每条请求带上它；\n\
+         挡的是其他登录用户与误连另一个实例，同用户进程读得到它——所以真防线是默认关。\n",
+    );
+    out
 }
 
 /// windows_subsystem = "windows" 的二进程默认没有控制台，直接 println 看不见。
@@ -472,7 +536,7 @@ fn pretty(v: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::absolutize_first_arg;
+    use super::{absolutize_first_arg, display_width, top_level_help};
 
     /// 路径参数按客户端 CWD 展开：服务端进程的 CWD 不是用户 shell 的。
     #[test]
@@ -496,5 +560,16 @@ mod tests {
 
         let other = absolutize_first_arg("set-setting", vec![r"a\b".into()]);
         assert_eq!(other[0], r"a\b", "非路径 op 不得改写参数");
+    }
+
+    /// 帮助表按显示宽度补位（ASCII 1 列、其余 2 列），且每个 op 都要出现。
+    #[test]
+    fn help_table_covers_every_op_and_pads_by_display_width() {
+        assert_eq!(display_width("load"), 4);
+        assert_eq!(display_width("皮肤"), 4);
+        let help = top_level_help();
+        for op in crate::cli_proto::Op::ALL {
+            assert!(help.contains(op.name()), "--help 漏了 op: {}", op.name());
+        }
     }
 }
