@@ -3606,6 +3606,38 @@ pub fn set_skin_groups(
     Ok(())
 }
 
+/// 捕获当前桌面布置（已加载集 + 各自几何与显隐）为一份布局快照，**不写进
+/// cfg.layouts**。capture_layout 用它命名保存；CLI 的 apply-layout 用它做撤销
+/// 的前态（撤销 = 把这份没名字、没落盘的快照再应用一次）。
+/// id / name 留空由调用方填。
+pub(crate) fn snapshot_current_layout(state: &AppState) -> LayoutPreset {
+    let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
+    let mut skins = std::collections::HashMap::new();
+    for id in state.registry.loaded_ids() {
+        let visible = state
+            .registry
+            .get(&id)
+            .map(|w| w.is_visible().unwrap_or(true))
+            .unwrap_or(true);
+        let rc = cfg.skin_settings.get(&id).cloned().unwrap_or_default();
+        skins.insert(
+            id,
+            LayoutSkin {
+                x: rc.x,
+                y: rc.y,
+                width: rc.width,
+                height: rc.height,
+                visible,
+            },
+        );
+    }
+    LayoutPreset {
+        id: String::new(),
+        name: String::new(),
+        skins,
+    }
+}
+
 /// 布局方案：把当前桌面状态（已加载集 + 各皮肤几何/显隐）捕获为命名方案。
 /// overwrite_id 给定时覆盖既有方案（保 id 与数组位序——面板「覆盖」操作），
 /// 否则新增（id = l-<毫秒时间戳>）。空加载集合法（「清空桌面」方案）。
@@ -3626,30 +3658,12 @@ pub fn capture_layout(
     }
 
     let preset = {
-        let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
-        let mut skins = std::collections::HashMap::new();
-        for id in state.registry.loaded_ids() {
-            let visible = state
-                .registry
-                .get(&id)
-                .map(|w| w.is_visible().unwrap_or(true))
-                .unwrap_or(true);
-            let rc = cfg.skin_settings.get(&id).cloned().unwrap_or_default();
-            skins.insert(
-                id,
-                LayoutSkin {
-                    x: rc.x,
-                    y: rc.y,
-                    width: rc.width,
-                    height: rc.height,
-                    visible,
-                },
-            );
-        }
-        let id = overwrite_id
+        let mut p = snapshot_current_layout(&state);
+        p.id = overwrite_id
             .clone()
             .unwrap_or_else(|| format!("l-{}", now_millis()));
-        LayoutPreset { id, name, skins }
+        p.name = name;
+        p
     };
 
     {
@@ -3702,7 +3716,15 @@ pub(crate) async fn apply_layout_impl(
         };
         found.ok_or_else(|| trf(&lang, Key::LayoutNotFound, &[layout_id]))?
     };
+    apply_layout_preset(app, &layout).await
+}
 
+/// 按**一份布局快照**应用（命令与托盘用 config 里查到的那份；CLI 撤销用的是
+/// 改动前现场捕获的那份，它不在 cfg.layouts 里）。语义与 apply_layout 一致。
+pub(crate) async fn apply_layout_preset(
+    app: &AppHandle,
+    layout: &LayoutPreset,
+) -> Result<LayoutApplyOutcome, String> {
     // 批量 load/unload：与皮肤侧/管理器其他生命周期操作同锁串行
     //（并发只在锁内这一批之间——见 run_skins_concurrent 头注）
     let state = app.state::<AppState>();

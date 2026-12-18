@@ -173,6 +173,7 @@ pub enum Key {
     CliUndoUnloaded,
     CliUndoSetting,
     CliUndoRemoved,
+    CliUndoLayout,
 }
 
 /// Look up `key` in the dictionary for `lang` (unknown → zh-CN).
@@ -353,6 +354,7 @@ fn zh(key: Key) -> &'static str {
         Key::CliUndoUnloaded => "已卸载皮肤 {}",
         Key::CliUndoSetting => "已恢复皮肤 '{}' 的设置 '{}'（回到改动前的值）",
         Key::CliUndoRemoved => "已删除刚安装的皮肤 {}",
+        Key::CliUndoLayout => "已恢复改动前的桌面布置（{} 个皮肤）",
     }
 }
 
@@ -520,6 +522,7 @@ fn en(key: Key) -> &'static str {
         // 占位符顺序必须与 zh 一致（trf 按顺序代入，两种语言共用一次调用）
         Key::CliUndoSetting => "Restored skin '{}' setting '{}' to its previous value",
         Key::CliUndoRemoved => "Removed the just-installed skin {}",
+        Key::CliUndoLayout => "Restored the previous desktop arrangement ({} skins)",
     }
 }
 
@@ -654,6 +657,7 @@ mod tests {
             Key::CliUndoUnloaded,
             Key::CliUndoSetting,
             Key::CliUndoRemoved,
+            Key::CliUndoLayout,
         ] {
             assert_eq!(
                 count(zh(key)),

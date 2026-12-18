@@ -193,6 +193,8 @@ pub enum Inverse {
     /// 撤销一次「全新安装」：把刚装进来的目录删掉。覆盖安装不产生这项
     /// （逆操作要还原用户的旧版本，我们手上只有新内容）。
     RemoveSkin(String),
+    /// 撤销一次套用布局：把「套用之前现场捕获的那份布置」再应用一次。
+    ApplyLayout(crate::skin::types::LayoutPreset),
 }
 
 /// 撤销栈只在进程内有效（应用重启即清空）：CLI 的写操作是即时可见的桌面变化，
@@ -257,6 +259,12 @@ pub async fn undo_action(app: &tauri::AppHandle, id: u64) -> Result<String, Stri
         Inverse::RemoveSkin(sid) => crate::commands::remove_skin_impl(app.clone(), sid.clone())
             .await
             .map(|_| crate::i18n::trf(&lang, crate::i18n::Key::CliUndoRemoved, &[&sid])),
+        Inverse::ApplyLayout(preset) => {
+            let n = preset.skins.len().to_string();
+            crate::commands::apply_layout_preset(app, &preset)
+                .await
+                .map(|_| crate::i18n::trf(&lang, crate::i18n::Key::CliUndoLayout, &[&n]))
+        }
     };
     res
 }
@@ -339,14 +347,12 @@ fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
         Op::SetSetting => set_setting(app, args),
         Op::Install => install(app, args),
         Op::Remove => remove(app, args),
+        Op::ApplyLayout => apply_layout(app, args),
         Op::BackupExport => backup_export(app, args),
+        Op::BackupImport => backup_import(app, args),
         Op::Undo => undo(app, args),
-        // apply-layout / backup-import 还要先补撤销语义（布局要快照改前的几何、
-        // 导入是整体覆盖），后续笔次接；这里给明确错误而不是静默成功
-        other => Response::err(
-            code::EXEC_FAILED,
-            format!("{} 尚未在本版本实现", other.name()),
-        ),
+        // 刻意不留兜底分支：Op 加成员而这里没接，编译期就红
+        //（cli_proto.rs 头注的同一条理由）
     }
 }
 
@@ -450,24 +456,37 @@ fn skin_toggle(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
             } else {
                 Inverse::LoadSkin(sid.to_string())
             }));
-            ok_action(app, op, sid, undo_id)
+            ok_action(app, op, sid, undo_id, serde_json::Value::Null)
         }
         Err(e) => Response::err(code::EXEC_FAILED, e),
     }
 }
 
 /// 写操作成功后的统一出口：通知管理器（可撤销时给「撤销」按钮）+ 组装响应。
-fn ok_action(app: &AppHandle, op: Op, target: &str, undo_id: Option<u64>) -> Response {
+/// `extra` 是该 op 特有的结果字段（布局套用回 applied/skipped），没有就传 Null。
+fn ok_action(
+    app: &AppHandle,
+    op: Op,
+    target: &str,
+    undo_id: Option<u64>,
+    extra: serde_json::Value,
+) -> Response {
     use tauri::Emitter;
     let _ = app.emit(
         "cli-action",
         serde_json::json!({ "op": op.name(), "target": target, "undoId": undo_id }),
     );
-    Response::ok(serde_json::json!({
+    let mut data = serde_json::json!({
         "op": op.name(),
         "target": target,
         "undoId": undo_id,
-    }))
+    });
+    if let (Some(map), Some(more)) = (data.as_object_mut(), extra.as_object()) {
+        for (k, v) in more {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    Response::ok(data)
 }
 
 /// 命令行原文 → 候选值（按顺序试）。先按 JSON 解析；解析不出就整段当文本；
@@ -514,7 +533,13 @@ fn set_setting(app: &AppHandle, args: serde_json::Value) -> Response {
                     key: key.to_string(),
                     prev,
                 }));
-                return ok_action(app, Op::SetSetting, &target, undo_id);
+                return ok_action(
+                    app,
+                    Op::SetSetting,
+                    &target,
+                    undo_id,
+                    serde_json::Value::Null,
+                );
             }
             Err(e) => last_err = e,
         }
@@ -546,7 +571,7 @@ fn install(app: &AppHandle, args: serde_json::Value) -> Response {
             } else {
                 Some(push_undo(Inverse::RemoveSkin(info.id.clone())))
             };
-            ok_action(app, Op::Install, &info.id, undo_id)
+            ok_action(app, Op::Install, &info.id, undo_id, serde_json::Value::Null)
         }
         Err(e) => Response::err(code::EXEC_FAILED, e),
     }
@@ -567,7 +592,54 @@ fn remove(app: &AppHandle, args: serde_json::Value) -> Response {
         sid.to_string(),
     ));
     match res {
-        Ok(()) => ok_action(app, Op::Remove, sid, None),
+        Ok(()) => ok_action(app, Op::Remove, sid, None, serde_json::Value::Null),
+        Err(e) => Response::err(code::EXEC_FAILED, e),
+    }
+}
+
+/// `apply-layout <布局 id>`：套用命名布局。套用**之前**先现场捕获当前布置，
+/// 撤销就是把那份快照再应用一次（快照不落进 cfg.layouts，不污染用户的方案列表）。
+fn apply_layout(app: &AppHandle, args: serde_json::Value) -> Response {
+    use tauri::Manager;
+    let Some(lid) = args
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+    else {
+        return Response::err(code::BAD_REQUEST, "apply-layout 需要布局方案 id");
+    };
+    let snapshot = {
+        let state = app.state::<crate::AppState>();
+        let exists = state
+            .config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .layouts
+            .iter()
+            .any(|l| l.id == lid);
+        if !exists {
+            return Response::err(code::BAD_REQUEST, format!("布局方案「{}」不存在", lid));
+        }
+        crate::commands::snapshot_current_layout(&state)
+    };
+    let res = tauri::async_runtime::block_on(crate::commands::apply_layout_impl(
+        app,
+        lid.to_string().as_str(),
+    ));
+    match res {
+        Ok(outcome) => {
+            let undo_id = Some(push_undo(Inverse::ApplyLayout(snapshot)));
+            ok_action(
+                app,
+                Op::ApplyLayout,
+                lid,
+                undo_id,
+                serde_json::json!({
+                    "applied": outcome.applied,
+                    "skipped": outcome.skipped,
+                }),
+            )
+        }
         Err(e) => Response::err(code::EXEC_FAILED, e),
     }
 }
@@ -598,7 +670,31 @@ fn backup_export(app: &AppHandle, args: serde_json::Value) -> Response {
     let res =
         tauri::async_runtime::block_on(crate::commands::export_backup_to(app, dest.to_string()));
     match res {
-        Ok(()) => ok_action(app, Op::BackupExport, dest, None),
+        Ok(()) => ok_action(app, Op::BackupExport, dest, None, serde_json::Value::Null),
+        Err(e) => Response::err(code::EXEC_FAILED, e),
+    }
+}
+
+/// `backup-import <备份 zip 路径>`：**整体覆盖**当前 config + skins。
+/// 不提供撤销——覆盖之后旧状态已经不在了，撤销只能指向一个不存在的快照；
+/// 想要可回退，先自己 `backup-export` 一份。这也是设置页那句警告的具体内容。
+fn backup_import(app: &AppHandle, args: serde_json::Value) -> Response {
+    let Some(src) = args
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+    else {
+        return Response::err(code::BAD_REQUEST, "backup-import 需要备份 zip 路径");
+    };
+    if !std::path::Path::new(src).is_file() {
+        return Response::err(code::BAD_REQUEST, format!("找不到备份文件：{}", src));
+    }
+    let res = tauri::async_runtime::block_on(crate::backup::import_backup(
+        app.clone(),
+        std::path::Path::new(src),
+    ));
+    match res {
+        Ok(()) => ok_action(app, Op::BackupImport, src, None, serde_json::Value::Null),
         Err(e) => Response::err(code::EXEC_FAILED, e),
     }
 }
