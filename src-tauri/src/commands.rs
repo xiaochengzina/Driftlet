@@ -1165,7 +1165,7 @@ pub(crate) fn write_skin_custom_setting(
 
 /// 清除某项的覆盖值，回到 skin.json 声明的默认（CLI 撤销「原先没有覆盖项」
 /// 的那一步）。与 set 一样持 settings_lock，并推给活窗口生效。
-pub(crate) fn clear_skin_custom_setting_impl(
+pub(crate) fn clear_skin_custom_setting(
     app: &AppHandle,
     skin_id: String,
     key: String,
@@ -2377,6 +2377,18 @@ pub async fn install_skin_package(
     package_path: String,
 ) -> Result<SkinInfo, String> {
     require_manager(&window)?;
+    install_skin_package_impl(app, package_path)
+        .await
+        .map(|(info, _)| info)
+}
+
+/// install_skin_package 的进程内实现（CLI 控制面走这条）。第二项返回
+/// **装前该 id 是否已有皮肤目录**：覆盖安装没有可靠逆操作（要还原的是用户的
+/// 旧版本，我们手上只有新内容），CLI 据此决定不给撤销项。
+pub(crate) async fn install_skin_package_impl(
+    app: AppHandle,
+    package_path: String,
+) -> Result<(SkinInfo, bool), String> {
     let state = app.state::<AppState>();
     let lang = state.lang();
 
@@ -2388,6 +2400,7 @@ pub async fn install_skin_package(
     let info =
         package::inspect_package(std::path::Path::new(&package_path), &state.skins_dir, &lang)?;
     let was_loaded = state.registry.is_loaded(&info.id);
+    let pre_existed = state.skins_dir.join(&info.id).is_dir();
 
     if was_loaded {
         unload_skin_impl(app.clone(), info.id.clone()).await?;
@@ -2438,7 +2451,7 @@ pub async fn install_skin_package(
         preview,
     };
 
-    Ok(info_out)
+    Ok((info_out, pre_existed))
 }
 
 /// 取走冷启动时命令行传入的待安装皮肤包路径（双击 .dskin 启动）。
@@ -2627,6 +2640,12 @@ pub async fn remove_skin(
     skin_id: String,
 ) -> Result<(), String> {
     require_manager(&window)?;
+    remove_skin_impl(app, skin_id).await
+}
+
+/// remove_skin 的进程内实现（CLI 控制面走这条）。删的是用户磁盘上的皮肤目录，
+/// 不提供撤销——装回来得有那个包，而我们手上没有。
+pub(crate) async fn remove_skin_impl(app: AppHandle, skin_id: String) -> Result<(), String> {
     let state = app.state::<AppState>();
     let lang = state.lang();
     // 与安装同一把锁（对齐 install_skin_package）：安装的三段式目录替换

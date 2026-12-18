@@ -172,6 +172,7 @@ pub enum Key {
     CliUndoLoaded,
     CliUndoUnloaded,
     CliUndoSetting,
+    CliUndoRemoved,
 }
 
 /// Look up `key` in the dictionary for `lang` (unknown → zh-CN).
@@ -351,6 +352,7 @@ fn zh(key: Key) -> &'static str {
         Key::CliUndoLoaded => "已重新加载皮肤 {}",
         Key::CliUndoUnloaded => "已卸载皮肤 {}",
         Key::CliUndoSetting => "已恢复皮肤 '{}' 的设置 '{}'（回到改动前的值）",
+        Key::CliUndoRemoved => "已删除刚安装的皮肤 {}",
     }
 }
 
@@ -517,6 +519,7 @@ fn en(key: Key) -> &'static str {
         Key::CliUndoUnloaded => "Un-loaded skin {}",
         // 占位符顺序必须与 zh 一致（trf 按顺序代入，两种语言共用一次调用）
         Key::CliUndoSetting => "Restored skin '{}' setting '{}' to its previous value",
+        Key::CliUndoRemoved => "Removed the just-installed skin {}",
     }
 }
 
@@ -650,6 +653,7 @@ mod tests {
             Key::CliUndoLoaded,
             Key::CliUndoUnloaded,
             Key::CliUndoSetting,
+            Key::CliUndoRemoved,
         ] {
             assert_eq!(
                 count(zh(key)),

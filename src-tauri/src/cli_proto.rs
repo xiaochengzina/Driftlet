@@ -82,8 +82,10 @@ impl Op {
         }
     }
 
-    /// 该 op 是否支持"撤销"。不支持的必须如实说明，不做假承诺：
+    /// 该 op 是否**可能**支持撤销。不支持的必须如实说明，不做假承诺：
     /// remove 删的是用户文件、backup-import 整体覆盖状态，都没有可靠逆操作。
+    /// Install 只是「可能」——覆盖安装没有可靠逆（旧版本内容不在手上），
+    /// 由 cli_server 逐次判断并在响应里给 undoId = null。
     pub fn undoable(self) -> bool {
         matches!(
             self,

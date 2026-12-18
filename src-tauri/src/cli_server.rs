@@ -177,8 +177,9 @@ fn serve_loop(_app: AppHandle, _token: String) {}
 // ── 撤销栈 ──────────────────────────────────────────────────────────
 
 /// 一条可撤销动作的逆操作。只做**可靠**的逆：load 与 unload 互为逆操作，
-/// set-setting 记覆盖前的旧值（原本没有覆盖项就删回清单默认）；
-/// remove / backup-import 涉及用户文件与整体状态，明确不提供撤销。
+/// set-setting 记覆盖前的旧值（原本没有覆盖项就删回清单默认），install 仅
+/// 在「装前该 id 不存在」时以 RemoveSkin 作逆；覆盖安装的旧版本内容我们手上
+/// 没有，remove 删的是用户的文件，backup-import 是整体覆盖——这三种不给撤销。
 #[derive(Debug, Clone)]
 pub enum Inverse {
     LoadSkin(String),
@@ -189,6 +190,9 @@ pub enum Inverse {
         /// None = 改动前该项没有覆盖值，撤销即删掉覆盖回到清单默认
         prev: Option<serde_json::Value>,
     },
+    /// 撤销一次「全新安装」：把刚装进来的目录删掉。覆盖安装不产生这项
+    /// （逆操作要还原用户的旧版本，我们手上只有新内容）。
+    RemoveSkin(String),
 }
 
 /// 撤销栈只在进程内有效（应用重启即清空）：CLI 的写操作是即时可见的桌面变化，
@@ -246,10 +250,13 @@ pub async fn undo_action(app: &tauri::AppHandle, id: u64) -> Result<String, Stri
                     crate::commands::write_skin_custom_setting(app, skin.clone(), key.clone(), v)
                         .map(|_| ())
                 }
-                None => crate::commands::clear_skin_custom_setting_impl(app, skin, key),
+                None => crate::commands::clear_skin_custom_setting(app, skin, key),
             };
             r.map(|_| label)
         }
+        Inverse::RemoveSkin(sid) => crate::commands::remove_skin_impl(app.clone(), sid.clone())
+            .await
+            .map(|_| crate::i18n::trf(&lang, crate::i18n::Key::CliUndoRemoved, &[&sid])),
     };
     res
 }
@@ -330,10 +337,12 @@ fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
         Op::List => list(app, args),
         Op::Load | Op::Unload => skin_toggle(app, op, args),
         Op::SetSetting => set_setting(app, args),
+        Op::Install => install(app, args),
+        Op::Remove => remove(app, args),
         Op::BackupExport => backup_export(app, args),
         Op::Undo => undo(app, args),
-        // 其余写 op 需要先把对应命令拆出可复用的 guarded 入口，后续笔次接；
-        // 这里给明确错误而不是静默成功
+        // apply-layout / backup-import 还要先补撤销语义（布局要快照改前的几何、
+        // 导入是整体覆盖），后续笔次接；这里给明确错误而不是静默成功
         other => Response::err(
             code::EXEC_FAILED,
             format!("{} 尚未在本版本实现", other.name()),
@@ -511,6 +520,56 @@ fn set_setting(app: &AppHandle, args: serde_json::Value) -> Response {
         }
     }
     Response::err(code::EXEC_FAILED, last_err)
+}
+
+/// `install <包路径>`：装一个 .dskin。撤销只在**装前该 id 不存在**时给；
+/// 覆盖安装的逆操作要还原用户旧版本，我们手上只有新内容，所以不给撤销。
+fn install(app: &AppHandle, args: serde_json::Value) -> Response {
+    let Some(path) = args
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+    else {
+        return Response::err(code::BAD_REQUEST, "install 需要 .dskin 文件路径");
+    };
+    if !std::path::Path::new(path).is_file() {
+        return Response::err(code::BAD_REQUEST, format!("找不到皮肤包：{}", path));
+    }
+    let res = tauri::async_runtime::block_on(crate::commands::install_skin_package_impl(
+        app.clone(),
+        path.to_string(),
+    ));
+    match res {
+        Ok((info, pre_existed)) => {
+            let undo_id = if pre_existed {
+                None
+            } else {
+                Some(push_undo(Inverse::RemoveSkin(info.id.clone())))
+            };
+            ok_action(app, Op::Install, &info.id, undo_id)
+        }
+        Err(e) => Response::err(code::EXEC_FAILED, e),
+    }
+}
+
+/// `remove <皮肤 id>`：删除皮肤目录。明确不提供撤销——皮肤是用户的文件，
+/// 装回来得有原包，命令行没有义务留那份内容。
+fn remove(app: &AppHandle, args: serde_json::Value) -> Response {
+    let Some(sid) = args
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+    else {
+        return Response::err(code::BAD_REQUEST, "remove 需要皮肤 id");
+    };
+    let res = tauri::async_runtime::block_on(crate::commands::remove_skin_impl(
+        app.clone(),
+        sid.to_string(),
+    ));
+    match res {
+        Ok(()) => ok_action(app, Op::Remove, sid, None),
+        Err(e) => Response::err(code::EXEC_FAILED, e),
+    }
 }
 
 /// `backup-export <目标 .zip 路径>`：把 config + skins 打成备份包写到指定路径。
