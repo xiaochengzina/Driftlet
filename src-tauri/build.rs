@@ -1,4 +1,13 @@
 fn main() {
+    // **必须显式盯住 ../dist**：tauri-build 自己只对 tauri.conf.json / capabilities /
+    // bundle resources 发 rerun-if-changed，不管前端产物目录（实测 build 输出的
+    // directive 列表里没有 dist）。于是 `cargo build --release` 复用缓存时，链接进去的
+    // 还是上一次生成的压缩资源——前端改了却不生效，且没有任何报错。
+    // 2026-12-18 实机撞中：10:55 编出的 driftlet.exe 内嵌 main-BprUi1Rt.js，而当时
+    // dist 里已是 main-iBHuJTYQ.js（含数字步进器可键入 + 长按连发），装到机器上
+    // 步进器仍是旧的 span，看起来像"改动失效了"。
+    println!("cargo:rerun-if-changed=../dist");
+
     // app 清单改由下面的 compile_for_everything 统一嵌入，这里必须让 tauri 的
     // winres 资源不再带 RT_MANIFEST——否则 bins 会吃到两份 MANIFEST/1
     // （CVTRES CVT1100「资源重复」，LNK1123）。

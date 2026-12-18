@@ -336,6 +336,15 @@ Skin pages and resources are loaded via the `skin://` custom protocol (handler: 
 
 ---
 
+## The Frontend Build Must Be Watched by build.rs
+
+- **Symptom**: `src/js` changed and `vite build` re-run, yet the installed app still shows the old UI — with no error anywhere. Hit in the field on 2026-12-18: the number stepper (type-in value + press-and-hold repeat) was committed at 08:25, but the `driftlet.exe` built at 10:55 still embedded the previous compressed asset bundle (chunk `main-BprUi1Rt.js` inside the exe while `dist/assets` already had `main-iBHuJTYQ.js`), so the installed stepper was still the old `<span class="cfg-step-val">` and the change looked like it had silently stopped working.
+- **Root cause**: `tauri-build` emits `cargo:rerun-if-changed` for `tauri.conf.json` / `capabilities` / bundle resources only — **never for the `frontendDist` directory** (verified against the directive list in `target/release/build/driftlet-*/output`, which contains no dist entry), and `../dist` lives outside the package so cargo does not watch it by default. The build script is then reused from cache and links the previously generated assets.
+- **Fix (do not remove)**: an explicit `println!("cargo:rerun-if-changed=../dist")` at the top of `build.rs`.
+- **Related trap in the same area**: a bare `cargo build --release` produces an exe that **embeds no frontend assets at all** and bakes `devUrl` (verified: empty chunk list in the binary, page loads `http://localhost:1420`) — packaging must go through `npm run tauri build`. How to check: search the exe for its `main-*.js` chunk names and compare them against `dist/assets/`; only a match means the new frontend actually shipped.
+
+---
+
 ## Behavioral Constraints
 
 - "Always on top" 「窗口置顶」 and "pin to desktop" 「贴在桌面」 are either-or, exactly one must be active: turning one on auto-turns the other off; turning the current mode off switches to the other; default is "pin to desktop". At config load, legacy "both on / both off" states are normalized to "pin to desktop".
