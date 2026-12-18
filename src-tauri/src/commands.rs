@@ -256,6 +256,22 @@ pub(crate) async fn lifecycle_guards<'a>(state: &'a AppState) -> (impl Send + 'a
     (a, b)
 }
 
+/// 带生命周期串行锁的 load / unload。所有**非 IPC 入口**（CLI 控制面、撤销）
+/// 必须走这两个而不是直调 `_impl`：右键菜单路径是在 spawn 闭包内取锁后调 impl
+/// （见 load_skin_impl 头注，审查 M3），绕开锁就会与热重载、管理器加载竞态。
+pub(crate) async fn load_skin_guarded(app: AppHandle, skin_id: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _guards = lifecycle_guards(&state).await;
+    load_skin_impl(app.clone(), skin_id).await
+}
+
+/// 见 `load_skin_guarded`。
+pub(crate) async fn unload_skin_guarded(app: AppHandle, skin_id: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _guards = lifecycle_guards(&state).await;
+    unload_skin_impl(app.clone(), skin_id).await
+}
+
 #[tauri::command]
 pub async fn load_skin(
     window: tauri::WebviewWindow,
@@ -263,9 +279,7 @@ pub async fn load_skin(
     skin_id: String,
 ) -> Result<(), String> {
     require_manager(&window)?;
-    let state = app.state::<AppState>();
-    let _guards = lifecycle_guards(&state).await;
-    load_skin_impl(app.clone(), skin_id).await
+    load_skin_guarded(app, skin_id).await
 }
 
 /// load_skin 的内部实现。进程内调用方（reload、皮肤右键菜单、包安装）不走
@@ -349,9 +363,7 @@ pub async fn unload_skin(
     skin_id: String,
 ) -> Result<(), String> {
     require_manager(&window)?;
-    let state = app.state::<AppState>();
-    let _guards = lifecycle_guards(&state).await;
-    unload_skin_impl(app.clone(), skin_id).await
+    unload_skin_guarded(app, skin_id).await
 }
 
 /// unload_skin 的内部实现（进程内调用见 load_skin_impl 注释）。
@@ -3120,9 +3132,19 @@ pub fn set_pause_rendering_when_hidden(
         .map_err(|e| trf(&lang, Key::ConfigSaveFailed, &[&e.to_string()]))
 }
 
-/// 实验：共享皮肤渲染进程开关（默认开）。**只在启动时生效**——WebView2 的浏览器
-/// 参数在环境创建时确定，运行期改会造出参数不一致的窗口，故这里只落盘，界面提示
-/// 「完全退出应用后重启生效」。取值与生效点见 factory::SHARE_RENDERER_PROCESS 头注。
+/// 撤销一次命令行操作（管理器通知栏的「撤销」按钮调用）。
+/// 撤销栈只在进程内有效，见 cli_server::undo_action。**必须是 async**：
+/// 同步命令在 IPC 处理线程上 block_on 建窗会死锁（见该函数头注）。
+#[tauri::command]
+pub async fn cli_undo_action(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    id: u64,
+) -> Result<String, String> {
+    require_manager(&window)?;
+    crate::cli_server::undo_action(&app, id).await
+}
+
 /// 打开/关闭命令行控制面。**默认关**：开着等于允许本机同用户进程通过
 /// `driftlet.exe <op>` 改应用状态（含 backup-import 整体覆盖 config+skins），
 /// 所以只读命令随时可用、写命令必须显式打开这个开关。
@@ -3143,6 +3165,9 @@ pub fn set_cli_control(
     Ok(())
 }
 
+/// 实验：共享皮肤渲染进程开关（默认开）。**只在启动时生效**——WebView2 的浏览器
+/// 参数在环境创建时确定，运行期改会造出参数不一致的窗口，故这里只落盘，界面提示
+/// 「完全退出应用后重启生效」。取值与生效点见 factory::SHARE_RENDERER_PROCESS 头注。
 #[tauri::command]
 pub fn set_share_renderer_process(
     window: tauri::WebviewWindow,

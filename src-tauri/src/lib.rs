@@ -576,6 +576,7 @@ pub fn run() {
             commands::set_pause_rendering_when_hidden,
             commands::set_share_renderer_process,
             commands::set_cli_control,
+            commands::cli_undo_action,
             commands::set_skin_frozen,
             commands::open_release_page,
             commands::open_repo_page,

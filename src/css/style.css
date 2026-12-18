@@ -2873,6 +2873,23 @@ body.hover-ok .action-btn.danger:not(:disabled):hover {
 .toast.success::before { background: var(--success); box-shadow: 0 0 6px var(--success); }
 .toast.error::before { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
 
+/* 带动作按钮的提示（目前只有命令行操作的「撤销」）：正文占满剩余宽度，
+   按钮贴右侧且不随文案换行被挤压 */
+.toast.with-action { max-width: 420px; }
+.toast-msg { flex: 1 1 auto; }
+.toast-action {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.toast-action:hover { border-color: var(--accent); color: var(--accent); }
+
 @keyframes toastIn {
   from { transform: translateY(12px); opacity: 0; }
   to { transform: none; opacity: 1; }

@@ -174,6 +174,72 @@ fn writer_all(stream: &std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn serve_loop(_app: AppHandle, _token: String) {}
 
+// ── 撤销栈 ──────────────────────────────────────────────────────────
+
+/// 一条可撤销动作的逆操作。只做**可靠**的逆：load 与 unload 互为逆操作；
+/// install / remove / backup-import 涉及用户文件与整体状态，明确不提供撤销。
+#[derive(Debug, Clone)]
+pub enum Inverse {
+    LoadSkin(String),
+    UnloadSkin(String),
+}
+
+/// 撤销栈只在进程内有效（应用重启即清空）：CLI 的写操作是即时可见的桌面变化，
+/// 重启后再撤销没有意义，也不值得为此引入持久化状态。
+static UNDO_STACK: std::sync::Mutex<Vec<(u64, Inverse)>> = std::sync::Mutex::new(Vec::new());
+static UNDO_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn push_undo(inv: Inverse) -> u64 {
+    let id = UNDO_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(mut st) = UNDO_STACK.lock() {
+        st.push((id, inv));
+        // 只留最近 20 条，避免长时间运行无界增长
+        if st.len() > 20 {
+            let excess = st.len() - 20;
+            st.drain(..excess);
+        }
+    }
+    id
+}
+
+/// 供 CLI 的 undo 与管理器通知栏的"撤销"按钮共用。一次性——成功即出栈，
+/// 不能反复撤销同一动作。返回的文案跟随 UI 语言：它既进命令行输出，
+/// 也直接显示在管理器通知栏里。
+///
+/// 必须是 async 而不是同步 `block_on(impl)`：管理器的撤销命令若写成同步
+/// `#[tauri::command] fn`，Tauri 会在 IPC 处理线程上执行它，`block_on` 里再等
+/// 主线程完成建窗就死锁（实测：撤销按钮点下去皮肤不回来、后续 CLI 写操作一起挂）。
+pub async fn undo_action(app: &tauri::AppHandle, id: u64) -> Result<String, String> {
+    use tauri::Manager;
+    let inv = {
+        let mut st = UNDO_STACK.lock().unwrap_or_else(|e| e.into_inner());
+        match st.iter().position(|(i, _)| *i == id) {
+            Some(idx) => st.remove(idx).1,
+            None => {
+                return Err(crate::i18n::tr(
+                    &app.state::<crate::AppState>().lang(),
+                    crate::i18n::Key::CliUndoGone,
+                )
+                .to_string());
+            }
+        }
+    };
+    let lang = app.state::<crate::AppState>().lang();
+    let (key, sid, res) = match inv {
+        Inverse::LoadSkin(sid) => (
+            crate::i18n::Key::CliUndoLoaded,
+            sid.clone(),
+            crate::commands::load_skin_guarded(app.clone(), sid).await,
+        ),
+        Inverse::UnloadSkin(sid) => (
+            crate::i18n::Key::CliUndoUnloaded,
+            sid.clone(),
+            crate::commands::unload_skin_guarded(app.clone(), sid).await,
+        ),
+    };
+    res.map(|_| crate::i18n::trf(&lang, key, &[&sid]))
+}
+
 /// 审计日志用的参数摘要：只暴露条数与每项长度，不落用户路径原文。
 fn arg_summary(args: &serde_json::Value) -> String {
     match args.as_array() {
@@ -182,7 +248,10 @@ fn arg_summary(args: &serde_json::Value) -> String {
             let lens: Vec<String> = list
                 .iter()
                 .map(|v| {
-                    let n = v.as_str().map(str::len).unwrap_or_else(|| v.to_string().len());
+                    let n = v
+                        .as_str()
+                        .map(str::len)
+                        .unwrap_or_else(|| v.to_string().len());
                     n.to_string()
                 })
                 .collect();
@@ -244,11 +313,107 @@ fn control_enabled(app: &AppHandle) -> bool {
 fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
     match op {
         Op::Status => status(app, args),
-        // 其余 op 在后续笔次实现；先给出明确错误，不静默成功
+        Op::List => list(app),
+        Op::Load | Op::Unload => skin_toggle(app, op, args),
+        Op::Undo => undo(app, args),
+        // 其余写 op 需要先把对应命令拆出可复用的 guarded 入口，后续笔次接；
+        // 这里给明确错误而不是静默成功
         other => Response::err(
             code::EXEC_FAILED,
             format!("{} 尚未在本版本实现", other.name()),
         ),
+    }
+}
+
+/// `list`：皮肤清单（id / 名称 / 版本 / 是否已加载）。
+fn list(app: &AppHandle) -> Response {
+    use tauri::Manager;
+    let state = app.state::<crate::AppState>();
+    let loaded: Vec<String> = state.registry.loaded_ids();
+    let lang = state.lang();
+    let scanned = crate::skin::loader::scan_skins_directory(&state.skins_dir);
+    let infos = crate::skin::loader::build_skin_info_list(&scanned, &loaded, &[]);
+    let items: Vec<serde_json::Value> = infos
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "id": s.id,
+                "name": skin_schema::pick_skin_text(&lang, Some(s.name_zh.as_str()), s.name_en.as_deref()),
+                "version": s.version,
+                "loaded": loaded.contains(&s.id),
+            })
+        })
+        .collect();
+    Response::ok(serde_json::json!({ "skins": items }))
+}
+
+/// `load` / `unload`：复用命令层带生命周期锁的实现（与右键菜单、管理器加载同
+/// 一条路），成功后压撤销项，并通知管理器弹可撤销 toast。
+/// 状态没变时两个 impl 各自返回 Err（皮肤已加载 / 未加载），所以成功即代表
+/// 桌面真的变了，一律压撤销项。
+fn skin_toggle(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
+    use tauri::Emitter;
+    let Some(sid) = args
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+    else {
+        return Response::err(code::BAD_REQUEST, format!("{} 需要皮肤 id 参数", op.name()));
+    };
+    let is_load = matches!(op, Op::Load);
+    let res = if is_load {
+        tauri::async_runtime::block_on(crate::commands::load_skin_guarded(
+            app.clone(),
+            sid.to_string(),
+        ))
+    } else {
+        tauri::async_runtime::block_on(crate::commands::unload_skin_guarded(
+            app.clone(),
+            sid.to_string(),
+        ))
+    };
+    match res {
+        Ok(()) => {
+            let undo_id = Some(push_undo(if is_load {
+                Inverse::UnloadSkin(sid.to_string())
+            } else {
+                Inverse::LoadSkin(sid.to_string())
+            }));
+            let _ = app.emit(
+                "cli-action",
+                serde_json::json!({ "op": op.name(), "target": sid, "undoId": undo_id }),
+            );
+            Response::ok(serde_json::json!({
+                "op": op.name(),
+                "target": sid,
+                "undoId": undo_id,
+            }))
+        }
+        Err(e) => Response::err(code::EXEC_FAILED, e),
+    }
+}
+
+/// 取首个参数并按 u64 读。客户端把位置参数一律作为 JSON 字符串发出
+/// （cli.rs::control），所以先按字符串解析，再兼容直接写数字的请求。
+fn first_u64(args: &serde_json::Value) -> Option<u64> {
+    args.as_array().and_then(|a| a.first()).and_then(|v| {
+        v.as_str()
+            .and_then(|s| s.parse::<u64>().ok())
+            .or_else(|| v.as_u64())
+    })
+}
+
+/// `undo`：按 id 执行逆操作。
+fn undo(app: &AppHandle, args: serde_json::Value) -> Response {
+    let Some(id) = first_u64(&args) else {
+        return Response::err(
+            code::BAD_REQUEST,
+            "undo 需要撤销 id（来自上一次写操作响应里的 undoId）",
+        );
+    };
+    match tauri::async_runtime::block_on(undo_action(app, id)) {
+        Ok(msg) => Response::ok(serde_json::json!({ "message": msg })),
+        Err(e) => Response::err(code::EXEC_FAILED, e),
     }
 }
 
@@ -288,4 +453,56 @@ pub fn read_token() -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 撤销命令必须保持 async。同步 `#[tauri::command] fn` 由 Tauri 在 IPC 处理
+    /// 线程上执行，而撤销要等的建窗/销毁在主线程——1.3.0 开发期实测为死锁：
+    /// 点「撤销」皮肤不回来，之后所有 CLI 写操作一起挂住。
+    #[test]
+    fn undo_command_is_async() {
+        let src = include_str!("commands.rs");
+        assert!(
+            src.contains("pub async fn cli_undo_action("),
+            "cli_undo_action 必须是 async 命令（同步版本会在 IPC 线程上 block_on 建窗死锁）"
+        );
+        assert!(
+            !src.contains("pub fn cli_undo_action("),
+            "cli_undo_action 不得退回同步命令"
+        );
+    }
+
+    /// CLI 的加载/卸载必须走带生命周期串行锁的入口。直调 `_impl` 会绕开
+    /// lifecycle_guards，与热重载、管理器加载竞态（见 load_skin_impl 头注，审查 M3）。
+    /// 只核对 `#[cfg(test)]` 之前的实现部分：本测试自己写着被禁的文本。
+    #[test]
+    fn cli_skin_ops_use_guarded_entries() {
+        let full = include_str!("cli_server.rs");
+        let src = full
+            .split("#[cfg(test)]")
+            .next()
+            .expect("cli_server.rs 应有实现段");
+        for bare in ["commands::load_skin_impl(", "commands::unload_skin_impl("] {
+            assert!(!src.contains(bare), "CLI 侧不得直调 {bare}——请用 *_guarded");
+        }
+        assert!(src.contains("load_skin_guarded("));
+        assert!(src.contains("unload_skin_guarded("));
+    }
+
+    /// `undo` 的 id 参数：客户端发的是字符串数组，写 `driftlet.exe undo 2`
+    /// 曾因为只认 JSON 数字而恒返回 bad_request。
+    #[test]
+    fn first_u64_accepts_string_and_number_args() {
+        use serde_json::json;
+        assert_eq!(first_u64(&json!(["2"])), Some(2));
+        assert_eq!(first_u64(&json!([2])), Some(2));
+        assert_eq!(first_u64(&json!(["2", "9"])), Some(2));
+        assert_eq!(first_u64(&json!([])), None);
+        assert_eq!(first_u64(&json!(["x"])), None);
+        assert_eq!(first_u64(&json!(["-1"])), None);
+        assert_eq!(first_u64(&serde_json::Value::Null), None);
+    }
 }

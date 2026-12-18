@@ -7,10 +7,26 @@
  */
 export type ToastType = 'info' | 'success' | 'error';
 
+/** toast 上的一个动作按钮（目前只有命令行操作的「撤销」用） */
+export interface ToastAction {
+  label: string;
+  onClick: () => void | Promise<void>;
+}
+
+export interface ToastOpts {
+  action?: ToastAction;
+  /** 毫秒；带动作时默认放宽到 8s，否则 2.2s 根本来不及点 */
+  durationMs?: number;
+}
+
 let current: HTMLElement | null = null;
 let timer: number | null = null;
 
-export default function showToast(msg: string, type: ToastType = 'info'): void {
+export default function showToast(
+  msg: string,
+  type: ToastType = 'info',
+  opts?: ToastOpts,
+): void {
   // 新提示替换旧提示，避免堆叠
   if (current) {
     current.remove();
@@ -22,16 +38,37 @@ export default function showToast(msg: string, type: ToastType = 'info'): void {
   }
 
   const el = document.createElement('div');
-  el.className = `toast ${type}`;
-  el.textContent = msg;
+  el.className = `toast ${type}${opts?.action ? ' with-action' : ''}`;
+  // 正文一律走 textContent，不拼 HTML
+  const text = document.createElement('span');
+  text.className = 'toast-msg';
+  text.textContent = msg;
+  el.appendChild(text);
+
+  const dismiss = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (current === el) current = null;
+    el.classList.add('toast-out');
+    el.addEventListener('animationend', () => el.remove(), { once: true });
+  };
+
+  if (opts?.action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action';
+    btn.textContent = opts.action.label;
+    btn.onclick = () => {
+      dismiss();
+      void opts.action!.onClick();
+    };
+    el.appendChild(btn);
+  }
   document.body.appendChild(el);
   current = el;
 
-  timer = setTimeout(() => {
-    timer = null;
-    if (current !== el) return;
-    current = null;
-    el.classList.add('toast-out');
-    el.addEventListener('animationend', () => el.remove(), { once: true });
-  }, 2200);
+  const ms = opts?.durationMs ?? (opts?.action ? 8000 : 2200);
+  timer = setTimeout(dismiss, ms);
 }

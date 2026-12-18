@@ -43,6 +43,16 @@ type FocusChanged = {
   skipped: number;
 };
 
+/**
+ * 命令行写操作的通知载荷（后端 cli_server.rs 用 json! 现拼，非 Serialize
+ * 结构体，ts-rs 生成不到）：undoId 为 null 表示该操作没有可靠逆操作，不给撤销。
+ */
+type CliAction = {
+  op: string;
+  target: string;
+  undoId: number | null;
+};
+
 class App {
   skinList: SkinList | null = null;
   skinEditor: SkinEditor | null = null;
@@ -193,6 +203,31 @@ class App {
       await this.skinList.refresh();
       await this.onLoadStateChange(event.payload);
     });
+    // 命令行写操作的通知：让用户在桌面上被改动时看得见，并提供撤销。
+    // 撤销只在后端记了逆操作时给按钮（load/unload 有；install/remove 等没有）。
+    listen<CliAction>('cli-action', (event) => {
+      const d = event.payload;
+      if (!d || !d.op) return;
+      const desc = t('app.cliAction', { op: d.op, target: d.target });
+      if (d.undoId) {
+        showToast(desc, 'info', {
+          action: {
+            label: t('app.cliUndo'),
+            onClick: async () => {
+              try {
+                const msg = await API.cliUndoAction(d.undoId);
+                showToast(msg, 'success');
+              } catch (err) {
+                showToast(t('common.setFailed') + String(err), 'error');
+              }
+            },
+          },
+        });
+      } else {
+        showToast(desc, 'info');
+      }
+    });
+
     // 皮肤可见性变化（全局热键 / 托盘勾选 / Alt+F4 降级隐藏，后端
     // sync_tray_toggle_item 漏斗发出）：刷新列表与配置页徽标——
     // hidden 状态以后端真实窗口可见性为准，不靠前端热键簿记

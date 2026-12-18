@@ -167,6 +167,10 @@ pub enum Key {
     RecycleBinFailed,
     ElevatedNotice,
     Webview2Outdated,
+    // cli_server.rs（撤销结果既回给命令行，也进管理器通知栏，必须随 UI 语言）
+    CliUndoGone,
+    CliUndoLoaded,
+    CliUndoUnloaded,
 }
 
 /// Look up `key` in the dictionary for `lang` (unknown → zh-CN).
@@ -342,6 +346,9 @@ fn zh(key: Key) -> &'static str {
         Key::Webview2Outdated => {
             "检测到当前 WebView2 运行时为 {}（低于 Driftlet 的渲染基线 {}）。\n\n默认皮肤与部分界面依赖新版 WebView2 的 CSS 能力（容器查询 / color-mix），当前运行时上渲染会严重失真。\n\n「是」= 打开微软官方一键更新页（约 1 分钟，更新后重启本应用生效）；「否」= 仍要继续（渲染可能异常，默认皮肤会自动降级为基础样式）。\n\n本机无网络时：请从有网络的机器访问微软 WebView2 下载页获取脱机安装包，拷贝到本机安装。\n\n本提醒只弹一次；运行时更新前，管理器标题栏会常驻黄色警告标识。"
         }
+        Key::CliUndoGone => "该动作已撤销、已过期或不存在",
+        Key::CliUndoLoaded => "已重新加载皮肤 {}",
+        Key::CliUndoUnloaded => "已卸载皮肤 {}",
     }
 }
 
@@ -503,6 +510,9 @@ fn en(key: Key) -> &'static str {
         Key::Webview2Outdated => {
             "The WebView2 runtime on this machine is {} — below Driftlet's rendering baseline {}.\n\nThe bundled skins and parts of the UI rely on modern CSS (container queries / color-mix) and will render incorrectly on this runtime.\n\nYes = open Microsoft's one-click update page (~1 minute; relaunch afterwards); No = continue anyway (rendering may be broken — the bundled skins degrade to a basic look automatically).\n\nOffline machine? From a machine with internet access, grab the offline installer on Microsoft's WebView2 download page and copy it over.\n\nThis reminder appears only once; until the runtime is updated, a yellow warning badge stays on the manager title bar."
         }
+        Key::CliUndoGone => "That action was already undone, has expired, or never existed",
+        Key::CliUndoLoaded => "Re-loaded skin {}",
+        Key::CliUndoUnloaded => "Un-loaded skin {}",
     }
 }
 
@@ -633,6 +643,8 @@ mod tests {
             Key::ExportBackupFailed,
             Key::ImportBackupFailed,
             Key::ImportPartialUnloaded,
+            Key::CliUndoLoaded,
+            Key::CliUndoUnloaded,
         ] {
             assert_eq!(
                 count(zh(key)),

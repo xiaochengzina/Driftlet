@@ -304,6 +304,10 @@ const API = {
   setPauseRenderingWhenHidden(on: boolean): Promise<void> {
     return invoke<void>('set_pause_rendering_when_hidden', { on });
   },
+  cliUndoAction(id: number): Promise<string> {
+    return invoke<string>('cli_undo_action', { id });
+  },
+
   setCliControl(on: boolean): Promise<void> {
     return invoke<void>('set_cli_control', { on });
   },

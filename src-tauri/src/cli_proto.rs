@@ -39,6 +39,7 @@ pub enum Op {
     SetSetting,
     BackupExport,
     BackupImport,
+    Undo,
 }
 
 impl Op {
@@ -55,6 +56,7 @@ impl Op {
             Op::SetSetting => "set-setting",
             Op::BackupExport => "backup-export",
             Op::BackupImport => "backup-import",
+            Op::Undo => "undo",
         }
     }
 
@@ -69,6 +71,7 @@ impl Op {
         Op::SetSetting,
         Op::BackupExport,
         Op::BackupImport,
+        Op::Undo,
     ];
 
     /// 授权档位：Read 随时可用；Write 需要设置页开关（默认关）。
@@ -197,6 +200,7 @@ mod tests {
         assert!(!Op::Status.undoable());
         assert!(Op::Load.undoable());
         assert!(!Op::Remove.undoable(), "remove 删的是用户文件，不可撤销");
+        assert!(!Op::Undo.undoable(), "撤销本身不再可撤销（不做无限回退）");
         assert!(
             !Op::BackupImport.undoable(),
             "import 整体覆盖状态，不可撤销"
