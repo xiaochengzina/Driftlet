@@ -88,7 +88,8 @@ jobs:
       # 等于把编译付两次。编排见 tools/build-installers.mjs——它先 `tauri build
       # --no-bundle` 编译，再用 `tauri bundle` 分别打两档（离线档先打并立刻改名，
       # 避免与标准档同名互相覆盖，因此不再需要旧的"保护→构建→恢复"那套临时挪动）。
-      # 离线版内嵌 WebView2 完整离线运行时（+~205MB，本地实测 210MB），面向无网络/
+      # 离线版内嵌 WebView2 完整离线运行时（实测 290MB = 303,996,332 字节，比标准包大
+      # 约 285MB；微软运行时本身已长到 ~203MB 且仍在涨），面向无网络/
       # 受限网络机器；bundler 打包时要联网拉微软运行时（其缓存键是重定向后 CDN URL
       # 的 GUID，每次都要重拉）。同一份代码、同一 productName，仅打包形态不同。
       - name: Build NSIS installers (standard + offline)
