@@ -915,6 +915,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "ts-rs",
  "ureq",
+ "uuid",
  "wasapi",
  "webview2-com",
  "windows 0.61.3",

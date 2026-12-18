@@ -209,6 +209,11 @@ pub struct AppConfig {
     /// Launch on system startup
     #[serde(default)]
     pub autostart: bool,
+    /// 允许命令行控制本机 Driftlet（`driftlet.exe load/install/...`）。
+    /// **默认关**：开着等于给本机同用户进程开放写操作面（含 import-backup
+    /// 整体覆盖状态），所以只读命令随时可用、写命令必须显式打开此开关。
+    #[serde(default)]
+    pub cli_control_enabled: bool,
     /// UI theme: "auto", "light", or "dark"
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -420,6 +425,7 @@ impl Default for AppConfig {
             loaded_skins: Vec::new(),
             skin_settings: HashMap::new(),
             autostart: false,
+            cli_control_enabled: false,
             theme: "auto".to_string(),
             language: default_language(),
             skin_groups: Vec::new(),

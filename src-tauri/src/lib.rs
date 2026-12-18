@@ -15,6 +15,8 @@ mod i18n;
 mod policy;
 // CLI 子命令（driftlet.exe pack）：与 GUI 共用同一套打包实现
 pub mod cli;
+pub mod cli_proto;
+mod cli_server;
 
 mod skin;
 mod skin_api;
@@ -335,6 +337,11 @@ pub fn run() {
                 update_auto_checked: AtomicBool::new(false),
                 hot_reload_enabled: AtomicBool::new(hot_reload),
             });
+
+            // CLI 控制面服务端（命名管道）。只读命令随时可用，写命令要设置页
+            // 的开关；启动失败只记日志，绝不影响应用起来。token 落在配置目录，
+            // 所以必须在 config_dir 定好、AppState 管起来之后。
+            cli_server::start(app.handle().clone(), config_dir.clone());
 
             // Auto-load previously loaded skins
             // Read loaded_skins list first (drop lock before creating windows)

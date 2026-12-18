@@ -34,8 +34,12 @@ const HELP: &str = r#"driftlet pack —— 把皮肤文件夹打成 .dskin 分�
 
 /// 命中 `pack` 子命令时返回进程退出码；其它情况返回 None（继续走 GUI 启动）。
 pub fn dispatch(args: &[String]) -> Option<i32> {
-    let first = args.first()?;
-    if !first.eq_ignore_ascii_case("pack") {
+    let first = args.first()?.to_ascii_lowercase();
+    // 控制面命令：连本机正在运行的实例，一问一答
+    if crate::cli_proto::Op::parse(&first).is_some() {
+        return Some(control(&first, &args[1..]));
+    }
+    if first != "pack" {
         return None;
     }
     Some(run(&args[1..]))
@@ -47,7 +51,7 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
 fn attach_console() {
     use windows::Win32::Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
     use windows::Win32::System::Console::{
-        ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+        ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE, SetConsoleOutputCP,
     };
     unsafe {
         // 标准输出已被重定向（> file、管道、CI 捕获）时**不能**附加父控制台：
@@ -64,7 +68,12 @@ fn attach_console() {
         }
         // 从资源管理器双击启动时没有父控制台，AttachConsole 失败就放弃输出，
         // 打包结果仍通过退出码反映
-        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        if AttachConsole(ATTACH_PARENT_PROCESS).is_ok() {
+            // 真控制台上必须把输出码页切到 UTF-8：宿主写的是 UTF-8 字节，
+            // cmd / PowerShell 5.1 默认按 GBK 解，中文提示会整片乱码。
+            // 重定向（> file、管道）不动，保持 UTF-8 字节给 agent / jq 读。
+            let _ = SetConsoleOutputCP(65001);
+        }
     }
 }
 
@@ -299,5 +308,128 @@ fn run(args: &[String]) -> i32 {
             0
         }
         Err(e) => fail(&e),
+    }
+}
+
+// ── 控制面客户端 ──────────────────────────────────────────────────────
+
+/// 向运行中的实例发一条命令。退出码：0 成功，1 失败（含被拒绝），
+/// 错误同时给出稳定 code，agent 不必解析人读文本。
+fn control(op: &str, rest: &[String]) -> i32 {
+    use std::io::{Read, Write};
+    attach_console();
+    let json_out = rest.iter().any(|a| a == "--json");
+    let args: Vec<&String> = rest.iter().filter(|a| a.as_str() != "--json").collect();
+
+    let report = |code: &str, msg: &str| -> i32 {
+        if json_out {
+            emit(
+                &serde_json::json!({"ok": false, "error": {"code": code, "message": msg}})
+                    .to_string(),
+            );
+        } else {
+            emit(&format!("失败（{}）：{}", code, msg));
+        }
+        1
+    };
+
+    let Some(token) = crate::cli_server::read_token() else {
+        return report("not_running", "没有可连的 Driftlet 实例（或它尚未就绪）");
+    };
+    let req = serde_json::json!({
+        "v": crate::cli_proto::PROTOCOL_VERSION,
+        "token": token,
+        "op": op,
+        "args": args.iter().map(|s| serde_json::Value::String(s.to_string())).collect::<Vec<_>>(),
+    });
+
+    let pipe = crate::cli_proto::pipe_name();
+    let mut stream = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&pipe)
+    {
+        Ok(f) => f,
+        Err(e) => return report("connect_failed", &format!("连不上 {}：{}", pipe, e)),
+    };
+    if stream
+        .write_all(serde_json::to_string(&req).unwrap().as_bytes())
+        .and_then(|_| stream.write_all(b"\n"))
+        .is_err()
+    {
+        return report("write_failed", "发送请求失败");
+    }
+    // 服务端答完即 DisconnectNamedPipe：对端会拿到 ERROR_BROKEN_PIPE，
+    // 那是**流结束**而不是失败，必须按 EOF 收尾（read_to_end 会把它当 Err）
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    // 读满一行就停，并**立刻关闭句柄**：服务端在写完响应后会阻塞读，等的就是
+    // 这里的关闭信号（它自己不能靠超时——阻塞的 ReadFile 不会返回）。
+    // 客户端不关，两边就互等到天荒地老（实测死锁）。
+    let mut read_err = None;
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.contains(&b'\n') {
+                    break;
+                }
+            }
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::BrokenPipe) => break,
+            Err(e) => {
+                read_err = Some(e);
+                break;
+            }
+        }
+    }
+    drop(stream);
+    if let Some(e) = read_err {
+        if !buf.contains(&b'\n') {
+            return report("read_failed", &format!("读取响应失败：{}", e));
+        }
+    }
+    let buf = String::from_utf8_lossy(&buf).to_string();
+    let line = buf.lines().next().unwrap_or("").to_string();
+    let Ok(resp) = serde_json::from_str::<serde_json::Value>(&line) else {
+        return report("bad_response", &format!("响应不是 JSON：{}", line));
+    };
+    let ok = resp["ok"].as_bool() == Some(true);
+    if json_out {
+        emit(&resp.to_string());
+    } else if ok {
+        emit(&pretty(&resp["data"]));
+    } else {
+        let c = resp["error"]["code"].as_str().unwrap_or("error");
+        let m = resp["error"]["message"].as_str().unwrap_or("");
+        emit(&format!("失败（{}）：{}", c, m));
+    }
+    if ok { 0 } else { 1 }
+}
+
+/// 人读模式下的排版：标量与字符串数组按行铺开，别的回落成 JSON。
+fn pretty(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Object(map) => map
+            .iter()
+            .map(|(k, val)| match val {
+                serde_json::Value::Array(items) => format!(
+                    "{}: {}",
+                    k,
+                    items
+                        .iter()
+                        .map(|i| i
+                            .as_str()
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| i.to_string()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                serde_json::Value::String(s) => format!("{}: {}", k, s),
+                other => format!("{}: {}", k, other),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => other.to_string(),
     }
 }

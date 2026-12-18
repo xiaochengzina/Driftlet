@@ -13,6 +13,12 @@ export type AppConfig = { version: number, loaded_skins: Array<string>, skin_set
  */
 autostart: boolean, 
 /**
+ * 允许命令行控制本机 Driftlet（`driftlet.exe load/install/...`）。
+ * **默认关**：开着等于给本机同用户进程开放写操作面（含 import-backup
+ * 整体覆盖状态），所以只读命令随时可用、写命令必须显式打开此开关。
+ */
+cli_control_enabled: boolean, 
+/**
  * UI theme: "auto", "light", or "dark"
  */
 theme: string, 
