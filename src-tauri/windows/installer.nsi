@@ -70,6 +70,7 @@ ${StrLoc}
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !define STARTMENUFOLDER "{{start_menu_folder}}"
 
+Var DriftletLicenseFont   ; 许可正文控件的字体句柄（建一次，页面每次显示复用）
 Var PassiveMode
 Var UpdateMode
 Var NoShortcutMode
@@ -196,7 +197,25 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; display time, so Chinese installers get the pure-Chinese text and everyone
 ; else the English text (LicenseLangString definitions live right after the
 ; MUI_LANGUAGE inserts below — forward references resolve fine).
+; Driftlet customization: the agreement body never follows the installer font.
+; The license text area is a RichEdit built by the NSIS stub (control 1000, see
+; MUI2's Pages/License.nsh: `GetDlgItem ... 1000`), and unlike the static
+; labels it does NOT inherit the dialog font — it keeps RichEdit's own default
+; face (serif Latin + bitmap-looking CJK), which is exactly the mismatch visible
+; on the license page after the Segoe UI / 微软雅黑 UI switch. Fix: hand that one
+; control the language font explicitly every time the page shows. Same
+; `$(^Font)`/`$(^FontSize)` pair MUI2 uses for its own header font, so this
+; tracks the .nlf header (see installer-hooks.nsh) instead of hardcoding a face.
+Function DriftletLicensePageShow
+  ${If} $DriftletLicenseFont == ""
+    CreateFont $DriftletLicenseFont "$(^Font)" "$(^FontSize)" "400"
+  ${EndIf}
+  GetDlgItem $0 $HWNDPARENT 1000
+  SendMessage $0 ${WM_SETFONT} $DriftletLicenseFont 1
+FunctionEnd
+
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DriftletLicensePageShow
 !insertmacro MUI_PAGE_LICENSE $(driftletLicenseData)
 
 ; 3. Install mode (if it is set to `both`)
