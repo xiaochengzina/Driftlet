@@ -126,9 +126,7 @@ npm run tauri build
 │   ├── driftlet.js           # 可选封装：命令命名函数 + 事件助手（复制进皮肤文件夹即用）
 │   └── driftlet.d.ts         # 桥与全部命令的类型定义（编辑器自动补全）
 ├── tools/
-│   ├── pack-skin.exe     # 皮肤打包工具（免安装，生成 .dskin）
-│   ├── pack-skin/        # 打包工具源码（Rust）
-│   └── skin-schema/      # 皮肤清单与打包契约的唯一事实源（宿主与 pack-skin 共用）
+│   └── skin-schema/      # 皮肤清单与打包契约的唯一事实源（宿主 GUI 与 CLI 共用）
 └── docs/                 # 开发文档
     ├── 皮肤开发指南.md    # 皮肤创作者接口文档与规范
     ├── skin-development-guide.md   # 皮肤开发指南（英文对照）
@@ -302,10 +300,13 @@ document.addEventListener('desk-setting-changed', (e) => {
 2. 安装版可直接**双击 `.dskin` 文件**：唤起 Driftlet 并弹出安装引导页，确认后安装（文件关联由安装程序注册，绿色 exe 无此入口）。
 3. 开发期可直接把皮肤文件夹复制到 `<安装目录>\skins\`。
 
-`.dskin` 就是把皮肤文件夹打成 zip（`skin.json` 在根目录且声明 `id`/`version`）后改扩展名；皮肤作者可用独立打包工具 `tools/pack-skin.exe`（免安装，无需 Node.js / Rust 环境）一键生成并校验：
+`.dskin` 就是把皮肤文件夹打成 zip（`skin.json` 在根目录且声明 `id`/`version`）后改扩展名。两种打包方式，走的是同一套校验与排除规则：
+
+- 管理器里点「打包 .dskin」——先弹窗确认皮肤信息（可改名称/作者/版本，只影响导出的包，不动本地皮肤），再选保存位置。
+- 命令行（无需 Node.js / Rust 环境，安装目录里的 Driftlet 自带）：
 
 ```
-tools\pack-skin.exe <皮肤文件夹> [输出目录]
+driftlet.exe pack <皮肤文件夹> [输出目录] [--name 名称] [--author 作者] [--version 1.2.3]
 ```
 
 详见 `docs/皮肤开发指南.md` 第 8 节。

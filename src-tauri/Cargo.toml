@@ -25,7 +25,7 @@ tauri-plugin-clipboard-manager = "2"
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# 皮肤清单与打包契约的唯一事实源（与 tools/pack-skin 同依赖，杜绝双侧漂移）
+# 皮肤清单与打包契约的唯一事实源（宿主 GUI 与 driftlet.exe pack 共用，杜绝双侧漂移）
 skin-schema = { path = "../tools/skin-schema" }
 log = { version = "0.4", features = ["std"] }
 sysinfo = "0.32"
@@ -55,6 +55,8 @@ windows = { version = "0.61", features = [
   "Win32_UI_Accessibility",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_Console",
+  "Win32_Storage_FileSystem",
   "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_Graphics_Dwm",

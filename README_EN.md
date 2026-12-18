@@ -126,9 +126,7 @@ npm run tauri build
 │   ├── driftlet.js           # Optional wrapper: named command functions + event helpers (copy into a skin folder)
 │   └── driftlet.d.ts         # Type definitions for the bridge and all commands (editor autocomplete)
 ├── tools/
-│   ├── pack-skin.exe     # Skin packaging tool (standalone, generates .dskin)
-│   ├── pack-skin/        # Packaging tool source (Rust)
-│   └── skin-schema/      # Single source of truth for the skin manifest and packaging contract (shared by the host and pack-skin)
+│   └── skin-schema/      # Single source of truth for the skin manifest and packaging contract (shared by the GUI and the CLI)
 └── docs/                 # Development docs
     ├── 皮肤开发指南.md    # Interface docs and specs for skin creators
     ├── skin-development-guide.md   # Skin development guide (English)
@@ -302,10 +300,13 @@ Reference example: `demos/controls-demo` (demo of all 24 control types; the UI l
 2. With the installed build, you can also **double-click a `.dskin` file** directly: it launches Driftlet and pops up the install wizard; confirm to install (the file association is registered by the installer; the portable exe has no such entry).
 3. During development, you can copy the skin folder directly into `<install dir>\skins\`.
 
-A `.dskin` is just the skin folder zipped up (with `skin.json` at the root declaring `id`/`version`) and renamed; skin authors can use the standalone packaging tool `tools/pack-skin.exe` (no installation, no Node.js / Rust environment needed) to generate and validate one in a single step:
+A `.dskin` is just the skin folder zipped up (with `skin.json` at the root declaring `id`/`version`) and renamed. Two ways to build one, both running the same validation and exclusion rules:
+
+- In the manager, click **Package .dskin** — a dialog first shows the skin info for you to confirm or edit the name / author / version (the edit applies to the exported package only and never touches the installed skin), then you pick where to save.
+- From the command line (no Node.js or Rust toolchain needed — the installed Driftlet binary ships it):
 
 ```
-tools\pack-skin.exe <skin folder> [output dir]
+driftlet.exe pack <skin folder> [output dir] [--name NAME] [--author AUTHOR] [--version 1.2.3]
 ```
 
 See `docs/skin-development-guide.md` §8 for details.

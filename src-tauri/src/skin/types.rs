@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-// 清单数据结构与安全上限已上提到 `skin-schema`（宿主与 pack-skin 共用，杜绝双侧漂移）——
+// 清单数据结构与安全上限已上提到 `skin-schema`（宿主 GUI 与 CLI 共用，杜绝双侧漂移）——
 // 这里原样 re-export，宿主内 `crate::skin::types::X` 的既有引用路径保持不变。
 pub use skin_schema::{
     MAX_DIMENSION, MAX_SETTINGS_COUNT, MIN_OPACITY, SkinManifest, SkinSettingDef, SkinSettingKind,

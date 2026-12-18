@@ -120,7 +120,7 @@ pub fn unparseable_manifest_fallback_ids(skins_dir: &Path) -> Vec<String> {
 }
 
 /// 提取 skin.json 的 `x-driftlet-origin`（副本来源标记，见 types.rs Skin.origin）。
-/// 单独以 Value 解析——manifest 结构体不含此字段（pack-skin 镜像零扰动）；
+/// 单独以 Value 解析——manifest 结构体不含此字段；
 /// 读失败/字段缺失/非字符串一律 None（宽容：手写的皮肤没有它）。
 fn read_origin_marker(skin_dir: &Path) -> Option<String> {
     let text = fs::read_to_string(skin_dir.join("skin.json")).ok()?;
@@ -187,10 +187,10 @@ pub fn validate_manifest_text(content: &str, skin_dir: &Path) -> Result<SkinMani
     // opacity 非有限/越界回落 [0.1, 1.0]（opacity:0 + 置顶 + 巨尺寸 =
     // 隐形置顶吃点击窗口——安装向导不展示 window 默认值，必须在这里拦）；
     // snap_gap 钳到 ≤MAX_SNAP_GAP（与命令路径同一把尺）。
-    // 注意：此钳制是安装端加载时的归一化（非拒绝）；pack-skin 有提示式
+    // 注意：此钳制是安装端加载时的归一化（非拒绝）；`driftlet.exe pack` 有提示式
     // 镜像（声明值会被钳时打印提示，不改包内容、不拦截——给创作者
     // 「所见即所得」，无「打包放行、安装拒载」分歧）。
-    // 改动必须同步镜像到 tools/pack-skin 并重建 exe。
+    // 打包 CLI 已并入宿主，改这里不必再同步外置工具。
     manifest.window.width = manifest
         .window
         .width
@@ -231,7 +231,7 @@ pub fn validate_manifest_text(content: &str, skin_dir: &Path) -> Result<SkinMani
     // settings 声明校验（2026-09 全库审查 B-7，勿回归）：条数上限 + key
     // 唯一——超量声明卡管理器设置页渲染；重复 key 时 effective_settings
     // （loader 后写赢）与 skin_set_setting（先找赢）口径分裂。指南发布检
-    // 查单原只靠作者自律，此处机器兜底；pack-skin 有镜像（AGENTS #2）。
+    // 查单原只靠作者自律，此处机器兜底（GUI 与 CLI 共用同一校验，AGENTS #2）。
     if manifest.settings.len() > crate::skin::types::MAX_SETTINGS_COUNT {
         return Err(format!(
             "too many settings ({} items, limit {})",
@@ -708,7 +708,7 @@ mod tests {
     }
 
     /// 2026-09 全库审查 B-7：settings 声明的机器校验——重复 key 与超量条
-    /// 数在安装端 loader 即拒（pack-skin 镜像同规）。
+    /// 数在安装端 loader 即拒（打包走同一个 validate_manifest_text）。
     #[test]
     fn manifest_rejects_duplicate_and_overflow_settings() {
         let dir = unique_dir("settingsvalidate");

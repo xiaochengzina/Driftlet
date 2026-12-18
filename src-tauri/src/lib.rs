@@ -13,6 +13,9 @@ mod capture;
 mod hotreload;
 mod i18n;
 mod policy;
+// CLI 子命令（driftlet.exe pack）：与 GUI 共用同一套打包实现
+pub mod cli;
+
 mod skin;
 mod skin_api;
 mod tray;

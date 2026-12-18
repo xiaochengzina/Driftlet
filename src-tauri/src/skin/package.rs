@@ -560,7 +560,7 @@ pub fn create_package(
                 if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
                     let lower = name.to_ascii_lowercase();
                     if skin_schema::is_excluded_package_file(&lower) {
-                        // 子目录里出现排除条目多半是误放（pack-skin 会提示）——
+                        // 子目录里出现排除条目多半是误放（CLI 侧会打印提示）——
                         // 应用侧无终端，记日志
                         if dir != base {
                             log::info!(
@@ -583,7 +583,7 @@ pub fn create_package(
     collect(skin_dir, skin_dir, &mut files)
         .map_err(|e| trf(lang, Key::PackageCreateFailed, &[&e]))?;
 
-    // 与 pack-skin 同口径：解压后合计上限（防误打包巨型目录）
+    // 解压后合计上限（防误打包巨型目录）
     let total_bytes: u64 = files
         .iter()
         .map(|r| fs::metadata(skin_dir.join(r)).map(|m| m.len()).unwrap_or(0))

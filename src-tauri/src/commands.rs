@@ -2076,7 +2076,7 @@ pub async fn pick_skin_package(
 }
 
 /// 把已安装皮肤的文件夹打成 .dskin 分发包：保存对话框选输出位置后打包
-/// （与 tools/pack-skin 同口径：装载校验 + skip 清单 + Deflated zip）。
+/// （装载校验 + skip 清单 + Deflated zip，与 `driftlet.exe pack` 同一个 create_package）。
 /// 返回保存路径；用户取消返回 None。
 #[tauri::command]
 pub async fn package_skin(
@@ -2094,7 +2094,7 @@ pub async fn package_skin(
     }
     // 装载校验先行（manifest 合法 + entry 存在）——校验失败不出保存对话框
     let manifest = loader::load_skin_manifest(&dir)?;
-    // 与 pack-skin 同名约定：<id>-<version>.dskin；无 version 退化为 <id>.dskin。
+    // 命名约定：<id>-<version>.dskin；无 version 退化为 <id>.dskin（CLI 同规则）。
     // manifest.id 是 Option（装载校验已保证已安装皮肤有 id），兜底回传 skin_id
     let id = manifest.id.as_deref().unwrap_or(&skin_id);
     let default_name = match &manifest.version {

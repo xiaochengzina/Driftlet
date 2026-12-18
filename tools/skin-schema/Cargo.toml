@@ -2,7 +2,7 @@
 name = "skin-schema"
 version = "1.2.9"
 edition = "2021"
-description = "Driftlet 皮肤清单与打包契约的唯一事实源（宿主 src-tauri 与 tools/pack-skin 共用）"
+description = "Driftlet 皮肤清单与打包契约的唯一事实源（宿主 src-tauri 的 GUI 打包与 driftlet.exe pack 子命令共用）"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

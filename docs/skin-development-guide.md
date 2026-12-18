@@ -1187,13 +1187,15 @@ A skin is essentially a web page — layout, styles, and most logic can be debug
 
 A skin is ultimately distributed to users as a single `.dskin` file — it is simply a zip archive.
 
-### 8.1 Generate with the pack-skin Tool (Recommended)
+### 8.1 Generating a .dskin (two routes, one set of checks)
 
-`tools/pack-skin.exe` is a **standalone, install-free tool** (~320 KB) — it doesn't need Driftlet, Node.js, or any environment installed; copy the exe anywhere and use it:
+- **From the manager**: the **Package .dskin** button on the skin card → a dialog confirms the skin info and lets you edit name / author / version / description (**written into the exported package only — the installed skin is never modified**) → then choose where to save.
+- **From the command line** (no Node.js or Rust needed; the installed Driftlet binary ships the subcommand):
 
 ```
-pack-skin.exe <skin folder> [output directory]
-:: e.g. pack-skin.exe .\my-skin  →  produces my-skin-1.0.0.dskin in the current directory
+driftlet.exe pack <skin folder> [output directory]
+:: e.g. driftlet.exe pack .\my-skin  →  produces my-skin-1.0.0.dskin in the current directory
+::      driftlet.exe pack .\my-skin D:\out --name My Skin --author Me --version 1.2.0
 ```
 
 Pre-pack validation uses **exactly the same rules** as the install side (strongly-typed skin.json parsing, valid `id`, entry file existence, legal setting item types); failures report the exact line and column — if it packs, it installs:
@@ -1204,7 +1206,7 @@ Pre-pack validation uses **exactly the same rules** as the install side (strongl
 - auto-excluded: `settings.json*` (user data), `.git` / `.svn` / `node_modules` directories, existing `*.dskin` artifacts, `.DS_Store` / `Thumbs.db` / `desktop.ini`;
 - over-limit is rejected outright: 256 MB archive / 1 GB extracted / 10000 files.
 
-Source lives in `tools/pack-skin/` (Rust); rebuild with `cargo build --release`.
+Both routes call the same implementation (the host's `crate::skin::package::create_package`), so there is no room for a packer-accepts / installer-rejects split.
 
 ### 8.2 Manual Packaging
 
@@ -1217,7 +1219,7 @@ Source lives in `tools/pack-skin/` (Rust); rebuild with `cargo build --release`.
 - Both entry points (the manager's "+ Add Skin", double-clicking a `.dskin`) share the same install wizard: it first validates whether it's a legal skin package (can `skin.json` be found and parsed, does `id` exist, does the entry file exist), clearly stating the reason if invalid; the confirmation page shows the skin's name, version, author, description, and **all permission declarations** (flagged in three risk tiers: high-risk red / medium-risk yellow / low-risk blue).
 - When the same `id` is already installed, version numbers decide: higher version → "Update", same version → "Reinstall" (overwrite), lower version → "Downgrade" — all labeled on the confirmation page.
 - **Update/reinstall/downgrade all keep the user's settings data**: window config is stored per `id` in the global config.json, decoupled from skin files; user values from the "Skin Settings" tab live in `settings.json` in the skin folder — taken out before install and written back after replacement (user values win over a same-named file in the package). New setting items use defaults; data of removed setting items lapses automatically.
-- `settings.json` (including `.bak` / `.tmp`) is **user data and should never enter a distribution package** — `pack-skin.exe` excludes it automatically; don't include it in manual packaging either (even if it slips in, it gets overwritten by the user's existing values at install time).
+- `settings.json` (including `.bak` / `.tmp`) is **user data and should never enter a distribution package** — the packer excludes it automatically; don't include it in manual packaging either (even if it slips in, it gets overwritten by the user's existing values at install time).
 - A running skin is unloaded first and **stays unloaded** after update/reinstall/downgrade — the user reloads it in the manager when needed (the install wizard's "Load Now" works too).
 
 ### 8.4 The Preview Image (preview.png)
@@ -1266,7 +1268,7 @@ Go through these one by one before packaging:
 - [ ] Bridge-less scenarios (opened in a plain browser) don't throw (`?.` defense, §7.2)
 - [ ] If you rely on commands/controls introduced in a newer version: declared `min_host_version` (install-time warning), or degrade at runtime via `__DESK_PP__.hostVersion`
 - [ ] A `preview.png` is provided, or a preview was captured in the manager (specs and recommended resolution in §8.4)
-- [ ] Packed with `pack-skin.exe` into a `.dskin`, and actually installed/updated once in the manager to verify (including the permission declaration display)
+- [ ] Packaged into a `.dskin` (manager button or `driftlet.exe pack`), and actually installed/updated once in the manager to verify (including the permission declaration display)
 
 ---
 

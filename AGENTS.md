@@ -8,12 +8,12 @@ Driftlet —— Windows 桌面挂件 / 桌面工具平台（Tauri v2 + WebView2 
 - `npx vite build`：前端构建（多页：index.html + log.html）
 - `npm run typecheck`：前端类型闸（`tsc --noEmit`，`src/js/` 16 个模块全为 `.ts`、全部受检）
 - `cargo test --manifest-path src-tauri/Cargo.toml`：后端全量测试（改动后必跑）
-- pack-skin 重建：`cargo build --release --manifest-path tools/pack-skin/Cargo.toml`，再把 `target/release/pack-skin.exe` 复制覆盖 `tools/pack-skin.exe`
+- 打包 CLI 已并入宿主：`driftlet.exe pack <皮肤目录> [输出目录] [--name/--name-en/--author/--version/--desc/--desc-en]`，与 GUI 共用 `crate::skin::package::create_package`，不再有独立的 `tools/pack-skin` crate 与入库 exe
 
 ## 硬性约定
 
 1. **文档双版同步**：三对必须成对更新——`docs/皮肤开发指南.md` ↔ `skin-development-guide.md`、`docs/关键机制.md` ↔ `critical-mechanisms.md`、`docs/架构与机制总览.md` ↔ `architecture-and-mechanisms.md`。变更记录不落 CHANGELOG 文件，由 GitHub releases 页承载（发布时写中英双语 notes，英文版现译）。
-2. **清单契约走 `tools/skin-schema`**：`skin.json` 的数据结构（SkinManifest / SkinSettingKind / SkinSettingDef / SkinSettingOption / WindowDefaults）、安全上限、校验内核（id / entry / 保留设备名 / 版本段）、打包排除清单与预览探尺寸函数都在这个 crate 里**单点定义**，宿主 `src-tauri` 与打包端 `tools/pack-skin` 同时依赖它——新增此类内容一律加进 crate，禁止在任何一侧另写一份（历史上这里是手工镜像 + 对拍脚本，2026-12-17 已由共享 crate 取代）。改完 crate 必须重建并入库 `tools/pack-skin.exe`（见「常用命令」），并抽查一次打包结果（同一皮肤：条目清单与逐文件内容哈希应与改前一致）。
+2. **清单契约走 `tools/skin-schema`**：`skin.json` 的数据结构（SkinManifest / SkinSettingKind / SkinSettingDef / SkinSettingOption / WindowDefaults）、安全上限、校验内核（id / entry / 保留设备名 / 版本段）、打包排除清单与预览探尺寸函数都在这个 crate 里**单点定义**，宿主 `src-tauri` 的 GUI 打包与 `driftlet.exe pack` 子命令共用同一实现——新增此类内容一律加进 crate，禁止在任何一侧另写一份（历史上这里是手工镜像 + 对拍脚本，2026-12-17 已由共享 crate 取代）。改完 crate 后抽查一次打包结果（同一皮肤：条目清单与逐文件内容哈希应与改前一致）——GUI 与 `driftlet.exe pack` 共用同一实现，测一处即覆盖另一处。
 3. **版本号四处一致**：`package.json` / `package-lock.json` / `src-tauri/Cargo.toml` / `src-tauri/tauri.conf.json`。
 4. **命令闸门**：`skin_api/` 新增敏感命令必须过 `require_perm`；管理器命令必须首行 `require_manager`；日志缓冲读取必须过 `require_log_window`。自定义命令对任何窗口开放，身份只认窗口 label。**任何新命令（不论有无闸）必须在 `src-tauri/src/policy.rs` 的 `COMMAND_POLICIES` 策略表登记档位**——完备性测试核对 generate_handler! 清单 ↔ 策略表双向一致、且函数体出现对应闸门标记，漏登记即测试红。
 5. **vendored 补丁**：`src-tauri/vendor/` 内的本地补丁以 `NOTE(driftlet)` 标注（tauri-runtime-wry / tray-icon），升级依赖时必须保留，勿直接覆盖。
