@@ -194,6 +194,9 @@ zh.TaskDesktopIcon=创建桌面快捷方式
 ; 分组头：措辞与标点都跟语言包的 AdditionalIcons 同形（zh 带全角冒号）
 en.TaskGroupStartup=Startup options:
 zh.TaskGroupStartup=启动选项：
+; 卸载进度页的复选框（默认勾选 = 连数据一起删）
+en.UninstDeleteData=Delete all data (settings, skins, layouts)
+zh.UninstDeleteData=删除所有数据（配置、皮肤、布局方案）
 
 [Files]
 Source: "{#ReleaseExe}"; DestDir: "{app}"; Flags: ignoreversion
@@ -248,24 +251,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupA
 Filename: "{app}\driftlet.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; 卸载清数据 = installer-hooks.nsh 的 NSIS_HOOK_POSTUNINSTALL 全删语义，逐条对上：
-;   · 整根删 {app}。配置与皮肤按 lib.rs 的 resolve_portable_dir 就放在 exe 旁，
-;     NSIS 侧只删自己装的文件 + 非递归 RMDir，任何残留都会把整个安装根留下
-;     （曾经一个下载好的更新包就孤儿化了整目录），所以直接整根删——用户自己
-;     丢进安装目录的东西一并清除，这是 hooks 里写明的既定行为。
-;   · 再删受保护安装回退出来的两个数据根（BUNDLEID = com.driftlet.app，
-;     与 tauri.conf.json 的 identifier 同源）。
-; 常量取值实测（逐个 ExpandConstant 跑出来的，不是查表推的）：
-;   {userappdata} = %APPDATA%（Roaming）、{localappdata} = %LOCALAPPDATA%；
-;   {userlocalappdata} / {commonlocalappdata} 编译通过但运行期报 Unknown
-;   constant —— 又是"编得过不等于能用"，别改过去。
-; 更新不在这条路上：Inno 覆盖安装不会跑卸载器，数据天然保留（NSIS 那边要靠
-; $UpdateMode <> 1 显式挡住全删），所以这里不需要等价开关。
-; 已端到端实测：独立 AppId 的测试副本先播种 6 个文件 / 3 个目录（含一个用户自己
-; 丢进安装根的文件），装完仍在，卸载后全部删净、卸载日志无异常。
-Type: filesandordirs; Name: "{app}"
-Type: filesandordirs; Name: "{userappdata}\{#MyAppId}"
-Type: filesandordirs; Name: "{localappdata}\{#MyAppId}"
+; 数据删除**不在这里做**，改由 [Code] 的 usPostUninstall 按"删除所有数据"复选框决定
+; （见段尾说明）：数据文件是应用运行时写出来的，本来就不在 Inno 的卸载日志里，
+; Inno 自己只删它装进去的文件，所以把整根删除挂在这里等于无条件删数据。
+Type: filesandordirs; Name: "{app}\update"
 
 [Code]
 // WebView2 闸门：语义逐条对齐 installer.nsi 的 Section WebView2（模板里唯一有
@@ -307,10 +296,70 @@ begin
     AssocChanged(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  UninstDataCheck: TNewCheckBox;
+
+procedure InitializeUninstallProgressForm();
 begin
-  if CurUninstallStep = usPostUninstall then
-    AssocChanged(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+  // 「删除所有数据」复选框，默认勾选。Inno 的卸载器没有原生选项位，也造不出
+  // 删除之前的自定义页（实测 CreateUninstallDialogPage / TUninstallPage 都不存在，
+  // 语言包里也没有对应消息），所以挂进度表单的页容器上；数据删除挪到
+  // usPostUninstall 才执行，勾选状态在这之前一直可改。
+  UninstDataCheck := TNewCheckBox.Create(UninstallProgressForm);
+  UninstDataCheck.Parent := UninstallProgressForm.InnerNotebook;
+  UninstDataCheck.Left := ScaleX(9);
+  UninstDataCheck.Top := UninstallProgressForm.InnerNotebook.Height - ScaleY(28);
+  UninstDataCheck.Width := UninstallProgressForm.InnerNotebook.Width - ScaleX(18);
+  UninstDataCheck.Height := ScaleY(20);
+  UninstDataCheck.Caption := CustomMessage('UninstDeleteData');
+  UninstDataCheck.Checked := True;
+end;
+
+procedure UninstKillApp;
+var
+  R: Integer;
+begin
+  // 应用没关掉时 Inno 删不掉被占用的 driftlet.exe，却仍然返回"卸载成功"
+  // （实测：装 60 个文件 + 播种 4 个，运行中静默卸载 rc=0，最后只剩
+  // driftlet.exe 和空壳目录）。先 WM_CLOSE 走正常退出，等不到再强杀——
+  // 直接 /F 会跳过应用的落盘收尾，所以不是一上来就强杀。
+  // 已知边界：按映像名匹配，用户把 exe 改名运行就兜不住，此时仍会留下被占用的
+  // 文件而 Inno 照样返回成功——这条与 NSIS 侧 CheckIfAppIsRunning 同级。
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "driftlet.exe"', '',
+       SW_HIDE, ewWaitUntilTerminated, R);
+  Sleep(1500);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "driftlet.exe" /F', '',
+       SW_HIDE, ewWaitUntilTerminated, R);
+  Sleep(800);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  AppDir: String;
+begin
+  // 事件函数只能有一个同名实现（写成 CurUninstallStepChanged2 之类的不会被调）
+  if CurUninstallStep = usUninstall then
+    UninstKillApp;
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  AssocChanged(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+  AppDir := ExpandConstant('{app}');
+  // 复选框没建成（异常路径）按默认行为删数据，与静默档一致
+  if (UninstDataCheck = nil) or UninstDataCheck.Checked then
+  begin
+    // 三个根：安装目录（配置与皮肤按 lib.rs 的 resolve_portable_dir 就在 exe 旁）
+    // + 受保护安装回退出来的 %APPDATA%/%LOCALAPPDATA% 下的 BUNDLEID 目录。
+    // 常量取值实测：{userappdata}=%APPDATA%（Roaming）、{localappdata}=%LOCALAPPDATA%；
+    // {userlocalappdata}/{commonlocalappdata} 编得过但运行期报 Unknown constant。
+    // DelTree 的四个参数也实测过：(True,True,True) 才递归删净，
+    // (False,False,False) 与 (True,False,False) 都留原样。
+    DelTree(ExpandConstant('{userappdata}\{#MyAppId}'), True, True, True);
+    DelTree(ExpandConstant('{localappdata}\{#MyAppId}'), True, True, True);
+    DelTree(AppDir, True, True, True);
+    Log('UNINST 删除数据: 已删 ' + AppDir + ' 与两个 BUNDLEID 数据根');
+  end
+  else
+    Log('UNINST 保留数据: ' + AppDir + ' 下的 config/skins 未删');
 end;
 
 function Wv2Part(const V: String; Idx: Integer): Integer;
