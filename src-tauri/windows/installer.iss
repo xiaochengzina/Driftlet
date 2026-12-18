@@ -41,10 +41,18 @@
   #define WV2Floor "111.0.0.0"
 #endif
 ; 载荷档位二选一，对齐 tauri 的 install_webview2_mode：
-;   bootstrapper = 标准包，内嵌微软在线引导程序（实测 1,993,952 字节，
-;                  sha256 前缀 aa0d34bc）；运行时仍由引导程序联网拉。
-;   offline      = 离线包，内嵌完整 EverGreen 运行时安装器（~205MB 量级，
-;                  CI 侧 NSIS 离线版实测 +210MB），无网机器也能装上运行时。
+;   bootstrapper = 标准包，内嵌微软在线引导程序。**已 vendored 在
+;                  inno\MicrosoftEdgeWebview2Setup.exe**（1,993,952 字节，
+;                  sha256 前缀 aa0d34bc，Authenticode 验签 Valid /
+;                  CN=Microsoft Corporation，product 1.3.327.25；来源
+;                  https://go.microsoft.com/fwlink/p/?LinkId=2124703，2026-12-18 取）。
+;                  入库而不是打包时现拉，是因为这台机器当天实测 go.microsoft.com
+;                  整段不通（443 与 80 都不通，只有文件主机 msedge.sf.dl.delivery
+;                  .mp.microsoft.com 活着）——跳转器一挂，标准包就打不出来了。
+;                  运行时仍由引导程序联网拉，档位语义不变。
+;   offline      = 离线包，内嵌完整 EverGreen 运行时安装器（实测 212,745,424
+;                  字节 = 202.9MB，同样微软验签），不入库，构建时取到
+;                  ..\target\wv2\（CI 与本机 tauri 缓存里都有现成的）。
 ; 标准包选内嵌引导而不是安装时下载：Inno 的下载要另接 TDownloadWizardPage，
 ; 且微软 fwlink 指向的版本会变、钉不住哈希。实测代价：同一份脚本，不内嵌
 ; 6,543,412 字节 → 内嵌 8,415,966 字节（+1,872,554）。
@@ -53,17 +61,18 @@
 #endif
 #if WV2Mode == "offline"
   #define WV2PayloadName "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+  #define WV2Payload "..\target\wv2\" + WV2PayloadName
   #define WV2Offline "True"
 #elif WV2Mode == "bootstrapper"
   #define WV2PayloadName "MicrosoftEdgeWebview2Setup.exe"
+  #define WV2Payload "inno\" + WV2PayloadName
   #define WV2Offline "False"
 #else
   #error WV2Mode 只能是 bootstrapper 或 offline
 #endif
-#define WV2Payload "..\target\wv2\" + WV2PayloadName
 #define WV2PayloadAbs AddBackslash(SourcePath) + WV2Payload
 #if FileExists(WV2PayloadAbs) == False
-  #error WebView2 载荷不存在，先跑 tools\fetch-wv2.ps1（离线档加 -Offline）取到 src-tauri\target\wv2\
+  #error WebView2 载荷不存在；标准档应随仓库带 inno\MicrosoftEdgeWebview2Setup.exe，离线档先跑 tools\fetch-wv2.ps1 -Offline
 #endif
 
 [Setup]
@@ -81,7 +90,17 @@ DisableProgramGroupPage=yes
 ; 现代向导（这正是换 Inno 要拿掉的旧观感：NSIS 的许可正文框是 RichEdit20W，
 ; 实测不走抗锯齿，本地图文全是二值像素）
 WizardStyle=modern
-Compression=lzma2/max
+; 压缩档可按 /DWV2Compression= 覆盖（Inno 的压缩只能全局设，[Files] 没有
+; Compression 参数，实测报 "Unrecognized parameter name"）。
+; 离线档 203MB 载荷本机实测四档：lzma2/max 219,180,686 / 15s，lzma2 同值同速，
+; lzma2/fast 220,248,215 / 11s（反而更大），none 233,492,547 / 2s。
+; 也就是说"已压缩的载荷再压纯属白烧"这个直觉是错的：载荷本身确实涨 3.0%
+; （212,745,424 → 219,180,686），但应用本体与内置皮肤省下的更多，
+; lzma2/max 既是最小的、代价也只有 15 秒，两档都保持默认。
+#ifndef WV2Compression
+  #define WV2Compression "lzma2/max"
+#endif
+Compression={#WV2Compression}
 SolidCompression=yes
 ; 只出 x64：与现有 NSIS 产物同口径（tauri.conf 的 bundle 也只打 x64）
 ArchitecturesAllowed=x64compatible
@@ -107,7 +126,13 @@ CloseApplications=yes
 RestartApplications=no
 SetupIconFile=..\icons\icon.ico
 OutputDir=..\target\inno
-OutputBaseFilename={#MyAppName}_{#MyAppVersion}_x64-setup
+; 两档产物名必须分开：CI 会连着编两次，同名会把先编的那份盖掉（本机实测就盖了）。
+; 离线档后缀对齐 tools/rename-offline-installer.mjs 既有约定 -setup-offline.exe。
+#if WV2Mode == "offline"
+  OutputBaseFilename={#MyAppName}_{#MyAppVersion}_x64-setup-offline
+#else
+  OutputBaseFilename={#MyAppName}_{#MyAppVersion}_x64-setup
+#endif
 ; 语言：跟随系统界面语言，允许用户手选
 LanguageDetectionMethod=uilanguage
 ShowLanguageDialog=auto
@@ -146,7 +171,7 @@ Source: "..\..\examples\isles-clock\*";     DestDir: "{app}\bundled-skins\isles-
 Source: "..\..\examples\isles-monitor\*";   DestDir: "{app}\bundled-skins\isles-monitor";   Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\examples\isles-weather\*";   DestDir: "{app}\bundled-skins\isles-weather";   Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\examples\isles-timer\*";     DestDir: "{app}\bundled-skins\isles-timer";     Flags: ignoreversion recursesubdirs createallsubdirs
-; WebView2 在线引导程序：dontcopy = 不落到 {app}，只在 [Code] 里按需解到 {tmp}，
+; WebView2 载荷：dontcopy = 不落到 {app}，只在 [Code] 里按需解到 {tmp}，
 ; 安装结束由 Inno 连 {tmp} 一起删（对齐 NSIS 自定义⑥「载荷用完即删」）
 Source: "{#WV2Payload}"; Flags: dontcopy
 
