@@ -167,13 +167,12 @@ const API = {
    * （处理器自带 settings.json 拦截与 canonicalize 防护）。
    *  preview 路径形如 <skins_dir>/<皮肤文件夹>/preview.<ext>，协议按皮肤
    *  文件夹下的相对路径取文件，故取路径末两段拼 URL。
-   *  Windows 上自定义协议以 http://<scheme>.localhost 形式代理（wry
-   *  workaround，skin:// 在子资源加载里不可解析），其余平台用原始 scheme。 */
-  assetUrl(filePath) {
+   *  自定义协议在 WebView2/wry 下以 http://<scheme>.localhost 形式代理
+   *  （skin:// 在子资源加载里不可解析），故固定 http 形态：应用只出 Windows 包，
+   *  这里刻意不留按平台分支的回退臂（AGENTS：非 Windows 回退层已整层拆除）。 */
+  assetUrl(filePath: string): string {
     const segments = String(filePath).split(/[\\/]/).filter(Boolean);
-    const relPath = segments.slice(-2).join('/');
-    const origin = navigator.userAgent.includes('Windows') ? 'http://skin.localhost' : 'skin://localhost';
-    return `${origin}/${relPath}`;
+    return `http://skin.localhost/${segments.slice(-2).join('/')}`;
   },
 
   // App config

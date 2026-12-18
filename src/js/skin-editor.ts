@@ -35,7 +35,10 @@ const DEFAULT_PALETTE = [
   '#34c759', '#13c2c2', '#4da3ff', '#2b6fe0',
   '#af52de', '#eb2f96', '#ffffff', '#000000',
 ];
-// 任务列表内部上限 —— 刻意不向用户提示，到达后只是不再显示「添加」按钮
+// 任务列表内部上限 —— 刻意不向用户提示，到达后只是不再显示「添加」按钮。
+// 跨进程镜像：同值定义在 src-tauri/src/commands.rs 的 set_skin_custom_setting 里
+// （局部常量 MAX_TASKS，tasklist/todolist/datetasklist 三分支共用），改一侧必须同步另一侧
+// ——两侧不一致会出现「＋」还在、点下去被后端 Err 的口径分叉。
 const MAX_TASKS = 500;
 
 /** 解析 #rrggbb / #rrggbbaa → { rgb: '#rrggbb', alpha: 0-100 } */
@@ -1045,10 +1048,20 @@ export default class SkinEditor {
             </select></div>`;
           break;
         }
-        default: // text
+        case 'text':
           row = `<div class="form-row">${labelCell}
             <input type="text" class="cfg-custom cfg-input" data-key="${key}" data-type="text"
               value="${escAttr(String(value ?? ''))}"></div>`;
+          break;
+        default: {
+          // 上面已把 24 种 kind 全部显式分支；能落到这里 = 新增了 kind 却没写渲染。
+          // 编译期先炸（never 断言），运行时仍出一个文本框，免得面板整块空白。
+          const unhandled: never = def.type;
+          void unhandled;
+          row = `<div class="form-row">${labelCell}
+            <input type="text" class="cfg-custom cfg-input" data-key="${key}" data-type="text"
+              value="${escAttr(String(value ?? ''))}"></div>`;
+        }
       }
       return row;
   }

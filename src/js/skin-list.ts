@@ -96,7 +96,9 @@ export default class SkinList {
     const gen = (this._refreshGen = (this._refreshGen || 0) + 1);
     try {
       const skins = await API.listSkins();
-      if (gen !== this._refreshGen) return true; // 已有更新的 refresh 在飞/落地
+      // 已有更新的 refresh 在飞/落地：本次结果作废，**不得报成功**——调用方
+      // （app.ts 刷新钮、面板动作）按返回值决定要不要弹「已刷新」
+      if (gen !== this._refreshGen) return false;
       // 皮肤更新（版本号变化）可能换了同路径的预览图：版本变化时 bust 一次
       for (const s of skins) {
         const prev = this._lastVersions.get(s.id);
@@ -107,7 +109,7 @@ export default class SkinList {
       this.render();
       return true;
     } catch (err) {
-      if (gen !== this._refreshGen) return true;
+      if (gen !== this._refreshGen) return false;
       // 失败保留旧列表（置空会让「数据还在」的列表误显「还没有皮肤」空态）
       this.showToast(t('list.loadFailed') + String(err), 'error');
       return false;
