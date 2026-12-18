@@ -130,6 +130,17 @@ fn read_origin_marker(skin_dir: &Path) -> Option<String> {
 }
 
 /// Parse skin.json from a skin directory
+/// manifest 体积闸（读盘前按文件 metadata 查、内存里按字节数查，同一把尺）。
+pub fn check_manifest_size(len: usize) -> Result<(), String> {
+    if len as u64 > MAX_MANIFEST_BYTES {
+        return Err(format!(
+            "skin.json too large ({} bytes, limit {} bytes)",
+            len, MAX_MANIFEST_BYTES
+        ));
+    }
+    Ok(())
+}
+
 pub fn load_skin_manifest(skin_dir: &Path) -> Result<SkinManifest, String> {
     let skin_json_path = skin_dir.join("skin.json");
 
@@ -147,6 +158,15 @@ pub fn load_skin_manifest(skin_dir: &Path) -> Result<SkinManifest, String> {
     let content =
         fs::read_to_string(&skin_json_path).map_err(|e| format!("Cannot read skin.json: {}", e))?;
 
+    check_manifest_size(content.len())?;
+    validate_manifest_text(&content, skin_dir)
+}
+
+/// 与 `load_skin_manifest` 同一套校验，但输入是**还没落盘的 skin.json 文本**。
+/// 打包时的字段覆盖（名称/作者/版本/简介）走这里：改过的包必须与原皮肤过
+/// 完全相同的闸，否则会出现"管理器里点得出去、别人装不回来"的分歧。
+/// 校验之后仍然**不改磁盘上的皮肤**——产物只存在于 .dskin 里。
+pub fn validate_manifest_text(content: &str, skin_dir: &Path) -> Result<SkinManifest, String> {
     // Strip a UTF-8 BOM if present — skin.json is often hand-edited and
     // Windows editors save UTF-8 with a BOM, which serde_json rejects.
     let mut manifest: SkinManifest = serde_json::from_str(content.trim_start_matches('\u{feff}'))

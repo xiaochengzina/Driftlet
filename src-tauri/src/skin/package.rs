@@ -426,18 +426,124 @@ fn check_preview_limits(base: &Path, lang: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 打包时对 manifest 展示字段的覆盖。
+///
+/// **只影响写进 .dskin 的那份 skin.json，不改磁盘上已安装的皮肤**（维护者定案：
+/// 打包按钮的语义是"导出"，顺手改本地状态会让人意外）。空串 = 从 manifest 里
+/// 删掉该字段（显示时按语言回退到另一种）。
+///
+/// `id` 不在可改之列：它决定安装文件夹名与升级/副本 origin 的归属键，改了
+/// 等于换了一个皮肤。
+#[derive(serde::Deserialize, serde::Serialize, Clone, Default, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageOverrides {
+    #[serde(default)]
+    pub name_zh: Option<String>,
+    #[serde(default)]
+    pub name_en: Option<String>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub description_zh: Option<String>,
+    #[serde(default)]
+    pub description_en: Option<String>,
+}
+
+impl PackageOverrides {
+    pub fn is_empty(&self) -> bool {
+        [
+            &self.name_zh,
+            &self.name_en,
+            &self.author,
+            &self.version,
+            &self.description_zh,
+            &self.description_en,
+        ]
+        .iter()
+        .all(|v| v.is_none())
+    }
+}
+
+/// alias 纪律：`name_zh` / `description_zh` 在存量 skin.json 里可能写作旧字段名
+/// `name` / `description`（skin-schema 的 serde alias，为老皮肤零迁移）。两个键
+/// 同时存在会让 serde 报 `duplicate field`，所以覆盖时**沿用原文件实际用的那个
+/// 键名**，原文件里根本没有才写规范名。
+fn set_alias_key(
+    obj: &mut serde_json::Map<String, serde_json::Value>,
+    canonical: &str,
+    legacy: Option<&str>,
+    value: &Option<String>,
+) {
+    let Some(raw) = value else { return };
+    let key = legacy.filter(|l| obj.contains_key(*l)).unwrap_or(canonical);
+    let v = raw.trim();
+    if v.is_empty() {
+        obj.remove(key);
+    } else {
+        obj.insert(key.to_string(), serde_json::Value::String(v.to_string()));
+    }
+}
+
+/// 把覆盖写进 skin.json 文本，返回新文本（不触碰磁盘）。
+pub fn apply_overrides(content: &str, o: &PackageOverrides) -> Result<String, String> {
+    let mut value: serde_json::Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("Invalid skin.json: {}", e))?;
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| "skin.json 顶层不是对象".to_string())?;
+    set_alias_key(obj, "name_zh", Some("name"), &o.name_zh);
+    set_alias_key(
+        obj,
+        "description_zh",
+        Some("description"),
+        &o.description_zh,
+    );
+    set_alias_key(obj, "name_en", None, &o.name_en);
+    set_alias_key(obj, "author", None, &o.author);
+    set_alias_key(obj, "version", None, &o.version);
+    set_alias_key(obj, "description_en", None, &o.description_en);
+    let mut out = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    out.push('\n');
+    Ok(out)
+}
+
 /// 把皮肤文件夹打成 .dskin 分发包，返回打包的文件数。
-/// 收集排除清单与体积上限来自 `skin-schema`（与 tools/pack-skin 同一份定义）；
-/// zip 约定（Deflated + 正斜杠路径）仍是两侧各自实现——改它要同步 pack-skin。
+/// 排除清单与体积上限来自 `skin-schema`（单点定义）。zip 约定（Deflated +
+/// 正斜杠路径）在宿主这一侧实现，CLI 走 `driftlet.exe pack` 调的也是本函数
+/// ——历史上这里有个 `tools/pack-skin.exe` 的复制实现，2026-12-18 已合并掉。
 /// 先过装载校验（manifest 合法 + entry 存在——打出去的包必须能装回来），
 /// 再经 .tmp 原子就位（中断不留半截包）。
-pub fn create_package(skin_dir: &Path, out_path: &Path, lang: &str) -> Result<usize, String> {
+/// `overrides` 非空时，包内 skin.json 用覆盖后的文本替换（磁盘上的皮肤不动），
+/// 且替换后的文本**重新过同一道装载校验**，杜绝"改得出去、装不回来"。
+pub fn create_package(
+    skin_dir: &Path,
+    out_path: &Path,
+    lang: &str,
+    overrides: &PackageOverrides,
+) -> Result<usize, String> {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 
     loader::load_skin_manifest(skin_dir)?;
     // 创作者自带预览图的尺寸上限与安装侧同口径：打包即拦，不等到装回
     check_preview_limits(skin_dir, lang)?;
+
+    // 覆盖版 skin.json 文本（先算好并校验，失败就不产生任何半成品文件）
+    let patched_manifest: Option<String> = if overrides.is_empty() {
+        None
+    } else {
+        let raw = fs::read_to_string(skin_dir.join("skin.json"))
+            .map_err(|e| trf(lang, Key::PackageCreateFailed, &[&e.to_string()]))?;
+        let patched = apply_overrides(&raw, overrides)
+            .map_err(|e| trf(lang, Key::PackageCreateFailed, &[&e]))?;
+        loader::check_manifest_size(patched.len())
+            .map_err(|e| trf(lang, Key::PackageCreateFailed, &[&e]))?;
+        loader::validate_manifest_text(&patched, skin_dir)
+            .map_err(|e| trf(lang, Key::PackageCreateFailed, &[&e]))?;
+        Some(patched)
+    };
 
     fn collect(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
@@ -503,7 +609,11 @@ pub fn create_package(skin_dir: &Path, out_path: &Path, lang: &str) -> Result<us
             // zip 内路径统一用正斜杠；非 ASCII 文件名 zip crate 自动置 UTF-8 标志
             let rel_unix = rel.to_string_lossy().replace('\\', "/");
             zw.start_file(&rel_unix, opts).map_err(|e| e.to_string())?;
-            let data = fs::read(skin_dir.join(rel)).map_err(|e| e.to_string())?;
+            // 唯一可能被改写的条目：skin.json 写覆盖后的文本，其余文件原样流
+            let data = match (&patched_manifest, rel.to_str()) {
+                (Some(p), Some("skin.json")) => p.clone().into_bytes(),
+                _ => fs::read(skin_dir.join(rel)).map_err(|e| e.to_string())?,
+            };
             zw.write_all(&data).map_err(|e| e.to_string())?;
         }
         zw.finish().map_err(|e| e.to_string())?;
@@ -1149,8 +1259,102 @@ mod tests {
         fs::write(skin.join("index.html"), "<html></html>").unwrap();
         fs::write(skin.join("preview.png"), png_header(5000, 5000)).unwrap();
         let out = unique_dir("pkgout").join("out.dskin");
-        let err = create_package(&skin, &out, "zh-CN").unwrap_err();
+        let err = create_package(&skin, &out, "zh-CN", &PackageOverrides::default()).unwrap_err();
         assert!(err.contains("preview.png"), "unexpected error: {}", err);
+    }
+
+    /// 覆盖写 skin.json 时的 alias 纪律：原文件用旧字段名 `name`，覆盖后仍写
+    /// `name`——若另插一个 `name_zh`，serde 会撞 duplicate field，包就装不回来了
+    #[test]
+    fn apply_overrides_keeps_existing_alias_key() {
+        let raw = r#"{"id":"my-skin","name":"旧名","entry":"index.html"}"#;
+        let o = PackageOverrides {
+            name_zh: Some("新名".into()),
+            ..Default::default()
+        };
+        let patched = apply_overrides(raw, &o).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&patched).unwrap();
+        assert_eq!(v["name"], serde_json::json!("新名"));
+        assert!(v.get("name_zh").is_none(), "不该新增规范名键：{}", patched);
+    }
+
+    /// 空串 = 删字段（显示时按语言回退），而不是留一个空字符串
+    #[test]
+    fn apply_overrides_empty_string_removes_field() {
+        let raw = r#"{"id":"s","name":"A","author":"me","entry":"index.html"}"#;
+        let o = PackageOverrides {
+            name_zh: Some("   ".into()),
+            author: Some("".into()),
+            ..Default::default()
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&apply_overrides(raw, &o).unwrap()).unwrap();
+        assert!(v.get("name").is_none());
+        assert!(v.get("author").is_none());
+    }
+
+    /// 端到端：带覆盖打包 → 包内 skin.json 是新值，磁盘上的皮肤一个字节没动
+    #[test]
+    fn create_package_with_overrides_does_not_touch_installed_skin() {
+        let skin = unique_dir("pkgovr");
+        fs::write(
+            skin.join("skin.json"),
+            r#"{"id":"my-skin","name":"本地名","author":"本地作者","version":"1.0.0","entry":"index.html"}"#,
+        )
+        .unwrap();
+        fs::write(skin.join("index.html"), "<html></html>").unwrap();
+        let before = fs::read_to_string(skin.join("skin.json")).unwrap();
+
+        let out = unique_dir("pkgovrout").join("out.dskin");
+        let o = PackageOverrides {
+            name_zh: Some("发布名".into()),
+            author: Some("发布者".into()),
+            version: Some("2.3.4".into()),
+            ..Default::default()
+        };
+        create_package(&skin, &out, "zh-CN", &o).unwrap();
+
+        // 包内读到的是覆盖后的值
+        let f = fs::File::open(&out).unwrap();
+        let mut z = zip::ZipArchive::new(f).unwrap();
+        let inner: String = {
+            let mut rd = z.by_name("skin.json").unwrap();
+            let mut s = String::new();
+            io::Read::read_to_string(&mut rd, &mut s).unwrap();
+            s
+        };
+        let v: serde_json::Value = serde_json::from_str(&inner).unwrap();
+        assert_eq!(v["name"], serde_json::json!("发布名"));
+        assert_eq!(v["author"], serde_json::json!("发布者"));
+        assert_eq!(v["version"], serde_json::json!("2.3.4"));
+        // id 不受影响
+        assert_eq!(v["id"], serde_json::json!("my-skin"));
+        // 磁盘上的已安装皮肤完全没变
+        assert_eq!(fs::read_to_string(skin.join("skin.json")).unwrap(), before);
+    }
+
+    /// 覆盖后的文本必须重新过装载校验：直接对覆盖文本调校验函数，
+    /// entry 在时通过、entry 被删后拒绝——证明"改过的包"没有绕过闸门
+    #[test]
+    fn patched_manifest_revalidated_against_loader_rules() {
+        let skin = unique_dir("pkgval");
+        fs::write(
+            skin.join("skin.json"),
+            r#"{"id":"my-skin","entry":"index.html"}"#,
+        )
+        .unwrap();
+        fs::write(skin.join("index.html"), "<html></html>").unwrap();
+        let raw = fs::read_to_string(skin.join("skin.json")).unwrap();
+        let o = PackageOverrides {
+            version: Some("9.9.9".into()),
+            ..Default::default()
+        };
+        let patched = apply_overrides(&raw, &o).unwrap();
+        assert!(loader::validate_manifest_text(&patched, &skin).is_ok());
+
+        fs::remove_file(skin.join("index.html")).unwrap();
+        let err = loader::validate_manifest_text(&patched, &skin).unwrap_err();
+        assert!(err.contains("index.html"), "unexpected error: {}", err);
     }
 
     /// 审查高危修复的启动恢复：.<folder>.old 旧副本还原（目标缺失/半成品

@@ -2116,7 +2116,7 @@ pub async fn package_skin(
     .map_err(|e| trf(&lang, Key::DialogError, &[&e.to_string()]))?;
     let Some(dest) = dest else { return Ok(None) };
     let path = std::path::PathBuf::from(&dest);
-    package::create_package(&dir, &path, &lang)?;
+    package::create_package(&dir, &path, &lang, &package::PackageOverrides::default())?;
     Ok(Some(dest))
 }
 
