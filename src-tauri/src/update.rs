@@ -728,7 +728,7 @@ pub fn verified_installer(config_dir: &std::path::Path) -> Result<std::path::Pat
 }
 
 /// 流式计算文件 SHA-256（小写十六进制）
-fn sha256_file(p: &std::path::Path) -> Result<String, String> {
+pub(crate) fn sha256_file(p: &std::path::Path) -> Result<String, String> {
     use sha2::Digest;
     use std::io::Read;
     let mut file = std::fs::File::open(p).map_err(|e| e.to_string())?;

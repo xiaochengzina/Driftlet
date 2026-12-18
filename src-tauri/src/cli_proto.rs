@@ -39,6 +39,7 @@ pub enum Op {
     SetSetting,
     BackupExport,
     BackupImport,
+    Confirm,
     Undo,
 }
 
@@ -56,6 +57,7 @@ impl Op {
             Op::SetSetting => "set-setting",
             Op::BackupExport => "backup-export",
             Op::BackupImport => "backup-import",
+            Op::Confirm => "confirm",
             Op::Undo => "undo",
         }
     }
@@ -71,6 +73,7 @@ impl Op {
         Op::SetSetting,
         Op::BackupExport,
         Op::BackupImport,
+        Op::Confirm,
         Op::Undo,
     ];
 
@@ -125,7 +128,11 @@ impl Op {
             ),
             Op::BackupImport => (
                 "<备份 zip 路径>",
-                "整体覆盖当前配置与皮肤。不可撤销——先自己 backup-export 一份",
+                "整体覆盖当前配置与皮肤。**需二次确认**：本命令只返回包内皮肤与权限声明 + 确认 id，不执行导入。不可撤销",
+            ),
+            Op::Confirm => (
+                "<确认 id>",
+                "执行上一步 backup-import 已声明、待确认的那次导入（确认 id 绑定包内容，换包即失效）",
             ),
             Op::Undo => (
                 "<undoId>",
@@ -141,6 +148,9 @@ pub mod code {
     pub const BAD_REQUEST: &str = "bad_request";
     pub const BAD_TOKEN: &str = "bad_token";
     pub const CONTROL_DISABLED: &str = "cli_control_disabled";
+    /// 写操作需要调用方先拿到声明内容、再发一次 `confirm`——不是权限边界，
+    /// 是同用户进程也能走完的**防误操作**步骤。
+    pub const CONFIRM_REQUIRED: &str = "confirm_required";
     pub const EXEC_FAILED: &str = "exec_failed";
 }
 
@@ -184,6 +194,20 @@ impl Response {
             v: PROTOCOL_VERSION,
             ok: false,
             data: None,
+            error: Some(Error {
+                code: code.to_string(),
+                message: message.into(),
+            }),
+        }
+    }
+
+    /// 失败但也带结果数据：`confirm_required` 要同时给出「拒绝执行」的稳定码与
+    /// 待确认内容（皮肤与权限声明），调用方不必再发第二次请求去拿清单。
+    pub fn err_with_data(code: &str, message: impl Into<String>, data: serde_json::Value) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            ok: false,
+            data: Some(data),
             error: Some(Error {
                 code: code.to_string(),
                 message: message.into(),
@@ -243,6 +267,10 @@ mod tests {
         assert!(
             !Op::BackupImport.undoable(),
             "import 整体覆盖状态，不可撤销"
+        );
+        assert!(
+            !Op::Confirm.undoable(),
+            "confirm 只是把已声明的那次导入执行掉，本身不再可撤销"
         );
     }
 

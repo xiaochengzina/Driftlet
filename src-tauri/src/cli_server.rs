@@ -215,6 +215,54 @@ fn push_undo(inv: Inverse) -> u64 {
     id
 }
 
+// ── 待确认表 ──────────────────────────────────────────────────────────
+
+/// 一条待确认的写操作：目标文件 + 声明时的内容哈希。
+/// 哈希是为了让「确认的那份」与「执行的那份」必须是同一份内容——包在两步之间
+/// 被换掉即失效（与 install 那条 TOCTOU 收口同一思路）。
+struct PendingConfirm {
+    path: std::path::PathBuf,
+    digest: String,
+    expires: std::time::Instant,
+}
+
+/// 同样只在进程内有效。TTL 与上限都是防长时间运行无界增长。
+const CONFIRM_TTL_SECS: u64 = 300;
+const CONFIRM_CAP: usize = 8;
+static PENDING_CONFIRM: std::sync::Mutex<Vec<(String, PendingConfirm)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn issue_confirm(path: std::path::PathBuf, digest: String) -> String {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    if let Ok(mut st) = PENDING_CONFIRM.lock() {
+        let now = std::time::Instant::now();
+        st.retain(|(_, p)| p.expires > now);
+        while st.len() >= CONFIRM_CAP {
+            st.remove(0);
+        }
+        st.push((
+            id.clone(),
+            PendingConfirm {
+                path,
+                digest,
+                expires: now + std::time::Duration::from_secs(CONFIRM_TTL_SECS),
+            },
+        ));
+    }
+    id
+}
+
+/// 取走待确认项（一次性：确认过即失效，不能拿同一个 id 重复导入）。
+fn take_confirm(id: &str) -> Result<PendingConfirm, String> {
+    let mut st = PENDING_CONFIRM.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    st.retain(|(_, p)| p.expires > now);
+    match st.iter().position(|(i, _)| i == id) {
+        Some(idx) => Ok(st.remove(idx).1),
+        None => Err("确认 id 不存在、已过期或已被使用；请重新执行 backup-import".to_string()),
+    }
+}
+
 /// 供 CLI 的 undo 与管理器通知栏的"撤销"按钮共用。一次性——成功即出栈，
 /// 不能反复撤销同一动作。返回的文案跟随 UI 语言：它既进命令行输出，
 /// 也直接显示在管理器通知栏里。
@@ -352,6 +400,7 @@ fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
         Op::ApplyLayout => apply_layout(app, args),
         Op::BackupExport => backup_export(app, args),
         Op::BackupImport => backup_import(app, args),
+        Op::Confirm => confirm(app, args),
         Op::Undo => undo(app, args),
         // 刻意不留兜底分支：Op 加成员而这里没接，编译期就红
         //（cli_proto.rs 头注的同一条理由）
@@ -677,28 +726,111 @@ fn backup_export(app: &AppHandle, args: serde_json::Value) -> Response {
     }
 }
 
-/// `backup-import <备份 zip 路径>`：**整体覆盖**当前 config + skins。
-/// 不提供撤销——覆盖之后旧状态已经不在了，撤销只能指向一个不存在的快照；
-/// 想要可回退，先自己 `backup-export` 一份。这也是设置页那句警告的具体内容。
+/// `backup-import <备份 zip 路径>`：**不执行导入**，只把包内皮肤与权限声明摊出来
+/// 并发一个确认 id；真正执行是 `confirm <id>`。
+///
+/// 这条前置对齐管理器侧「安装/导入向导先展示权限声明」的口径（复审 A-M2）。
+/// 但要如实说清：它是**防误操作**，不是权限边界——同用户进程照样能读第一步的
+/// 响应再发 confirm。挡住的是"一条命令顺手把用户全部配置与皮肤覆盖掉"。
+/// 不提供撤销：覆盖之后旧状态已不在手上，想可回退就自己先 `backup-export`。
 fn backup_import(app: &AppHandle, args: serde_json::Value) -> Response {
-    let Some(src) = args
-        .as_array()
-        .and_then(|a| a.first())
-        .and_then(|v| v.as_str())
-    else {
+    use tauri::Manager;
+    let Some(src) = first_str(&args) else {
         return Response::err(code::BAD_REQUEST, "backup-import 需要备份 zip 路径");
     };
-    if !std::path::Path::new(src).is_file() {
+    let path = std::path::PathBuf::from(src);
+    if !path.is_file() {
         return Response::err(code::BAD_REQUEST, format!("找不到备份文件：{}", src));
     }
-    let res = tauri::async_runtime::block_on(crate::backup::import_backup(
-        app.clone(),
-        std::path::Path::new(src),
-    ));
-    match res {
-        Ok(()) => ok_action(app, Op::BackupImport, src, None, serde_json::Value::Null),
+    let lang = app.state::<crate::AppState>().lang();
+    // 先解包校验：包本身不合法就没必要走确认这一步
+    let inspection = match crate::backup::inspect_backup(&path, &lang) {
+        Ok(v) => v,
+        Err(e) => return Response::err(code::EXEC_FAILED, e),
+    };
+    let digest = match crate::update::sha256_file(&path) {
+        Ok(d) => d,
+        Err(e) => return Response::err(code::EXEC_FAILED, e),
+    };
+    let skins: Vec<serde_json::Value> = inspection
+        .skins
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "id": s.id,
+                "version": s.version,
+                "permissions": s.permissions,
+            })
+        })
+        .collect();
+    let id = issue_confirm(path, digest);
+    Response::err_with_data(
+        code::CONFIRM_REQUIRED,
+        format!(
+            "备份导入会整体覆盖当前配置与皮肤（含 {} 个皮肤），未执行。\
+             确认无误后再发一次：driftlet.exe confirm {}",
+            skins.len(),
+            id
+        ),
+        serde_json::json!({
+            "op": Op::BackupImport.name(),
+            "target": src,
+            "confirmId": id,
+            "backupAppVersion": inspection.app_version,
+            "skins": skins,
+        }),
+    )
+}
+
+/// `confirm <id>`：执行上一步已声明、待确认的那次导入。一次性，且包内容与
+/// 声明时不一致即拒（换包 = 重新走一遍声明）。
+fn confirm(app: &AppHandle, args: serde_json::Value) -> Response {
+    let Some(id) = first_str(&args) else {
+        return Response::err(
+            code::BAD_REQUEST,
+            "confirm 需要 backup-import 返回的确认 id",
+        );
+    };
+    let pending = match take_confirm(id) {
+        Ok(p) => p,
+        Err(e) => return Response::err(code::BAD_REQUEST, e),
+    };
+    if !pending.path.is_file() {
+        return Response::err(
+            code::EXEC_FAILED,
+            "待确认的备份文件已不在原路径，导入未执行",
+        );
+    }
+    match crate::update::sha256_file(&pending.path) {
+        Ok(d) if d != pending.digest => Response::err(
+            code::EXEC_FAILED,
+            "备份文件在确认前被替换过（内容哈希不一致），导入未执行——请重新 backup-import",
+        ),
+        Ok(_) => {
+            let target = pending.path.display().to_string();
+            let res = tauri::async_runtime::block_on(crate::backup::import_backup(
+                app.clone(),
+                &pending.path,
+            ));
+            // 事件按 backup-import 发：通知栏要说的是"桌面被整体覆盖了"
+            match res {
+                Ok(()) => ok_action(
+                    app,
+                    Op::BackupImport,
+                    &target,
+                    None,
+                    serde_json::Value::Null,
+                ),
+                Err(e) => Response::err(code::EXEC_FAILED, e),
+            }
+        }
         Err(e) => Response::err(code::EXEC_FAILED, e),
     }
+}
+
+/// 取首个参数并按字符串读（客户端把所有位置参数编成 JSON 字符串）。
+fn first_str(args: &serde_json::Value) -> Option<&str> {
+    args.as_array().and_then(|a| a.first())?.as_str()
 }
 
 /// 取首个参数并按 u64 读。客户端把位置参数一律作为 JSON 字符串发出
@@ -798,6 +930,44 @@ mod tests {
         }
         assert!(src.contains("load_skin_guarded("));
         assert!(src.contains("unload_skin_guarded("));
+    }
+
+    /// 待确认表：一次性、有上限、会过期。
+    #[test]
+    fn confirm_ids_are_single_use_and_bounded() {
+        let a = issue_confirm(std::path::PathBuf::from("a.zip"), "da".into());
+        let b = issue_confirm(std::path::PathBuf::from("b.zip"), "db".into());
+        assert_ne!(a, b);
+        // 取走即失效
+        assert_eq!(
+            take_confirm(&a).map(|p| p.path.display().to_string()),
+            Ok("a.zip".to_string())
+        );
+        assert!(take_confirm(&a).is_err(), "同一个确认 id 不得重复使用");
+        // 未取走的仍在，且 digest 随项带出
+        assert_eq!(take_confirm(&b).map(|p| p.digest), Ok("db".to_string()));
+        // 未知 id
+        assert!(take_confirm("nope").is_err());
+        // 上限：灌满后最早的被挤掉
+        let mut ids = Vec::new();
+        for i in 0..(CONFIRM_CAP + 3) {
+            ids.push(issue_confirm(
+                std::path::PathBuf::from(format!("x{i}.zip")),
+                format!("d{i}"),
+            ));
+        }
+        assert!(take_confirm(&ids[0]).is_err(), "超出上限的旧项应被淘汰");
+        assert!(take_confirm(ids.last().unwrap()).is_ok());
+    }
+
+    /// 首个参数的字符串读取（客户端一律发字符串数组）。
+    #[test]
+    fn first_str_reads_only_the_first_string() {
+        use serde_json::json;
+        assert_eq!(first_str(&json!(["a", "b"])), Some("a"));
+        assert_eq!(first_str(&json!([])), None);
+        assert_eq!(first_str(&json!([1])), None);
+        assert_eq!(first_str(&serde_json::Value::Null), None);
     }
 
     /// `undo` 的 id 参数：客户端发的是字符串数组，写 `driftlet.exe undo 2`

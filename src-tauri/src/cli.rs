@@ -503,8 +503,49 @@ fn control(op: &str, rest: &[String]) -> i32 {
         let c = resp["error"]["code"].as_str().unwrap_or("error");
         let m = resp["error"]["message"].as_str().unwrap_or("");
         emit(&format!("失败（{}）：{}", c, m));
+        // confirm_required 的 data 才是这一步的目的（包内皮肤与权限声明）——
+        // 只打 message 等于把「先看声明」又变回看不见
+        if c == crate::cli_proto::code::CONFIRM_REQUIRED && resp["data"].is_object() {
+            emit(&pretty_declare(&resp["data"]));
+        }
     }
     if ok { 0 } else { 1 }
+}
+
+/// `confirm_required` 的人读排版：逐皮肤列敏感权限声明，与安装/导入向导同一口径。
+fn pretty_declare(data: &serde_json::Value) -> String {
+    let mut out = String::from("包内皮肤（敏感权限声明，安装向导同款）：\n");
+    match data["skins"].as_array() {
+        Some(items) if !items.is_empty() => {
+            for s in items {
+                let perms = s["permissions"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|p| p.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                let ver = s["version"].as_str().unwrap_or("-");
+                out.push_str(&format!(
+                    "  {} {}  {}\n",
+                    s["id"].as_str().unwrap_or("?"),
+                    ver,
+                    if perms.is_empty() {
+                        "（无敏感权限）".to_string()
+                    } else {
+                        perms
+                    }
+                ));
+            }
+        }
+        _ => out.push_str("  （包内没有皮肤）\n"),
+    }
+    if let Some(v) = data["backupAppVersion"].as_str() {
+        out.push_str(&format!("备份来源版本：{}\n", v));
+    }
+    out
 }
 
 /// 人读模式下的排版：标量与字符串数组按行铺开，别的回落成 JSON。
