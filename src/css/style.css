@@ -2337,6 +2337,7 @@ body.hover-ok .cfg-segment:not(:disabled):hover {
   border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--bg-input);
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
 }
 
 .cfg-step-btn {
@@ -2359,7 +2360,14 @@ body.hover-ok .cfg-step-btn:not(:disabled):hover {
   opacity: var(--disabled-opacity);
 }
 
-/* 中间值可直接键入：外观仍是连体小组件的一段，只在悬停/聚焦时露出可编辑提示 */
+/* 中间值可直接键入：外观仍是连体小组件的一段。焦点环按「复合控件」口径
+   挂在外壳 :focus-within 上（与 .num-suffix 同款），输入框自身不出环——
+   否则 −/值/＋ 三段会各亮一圈，且与全局 input:focus-visible 叠成双线 */
+.cfg-stepper:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .cfg-step-val {
   width: 74px;
   max-width: 90px;
@@ -2367,6 +2375,8 @@ body.hover-ok .cfg-step-btn:not(:disabled):hover {
   padding: 6px 8px;
   font-size: 12.5px;
   font-weight: 600;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   text-align: center;
   color: var(--text-primary);
   background: transparent;
@@ -2374,16 +2384,15 @@ body.hover-ok .cfg-step-btn:not(:disabled):hover {
   border-left: 1px solid var(--border);
   border-right: 1px solid var(--border);
   border-radius: 0;
-  outline: none;
-  appearance: textfield;
-  -moz-appearance: textfield;
   transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
 }
 
-.cfg-step-val::-webkit-outer-spin-button,
-.cfg-step-val::-webkit-inner-spin-button {
-  margin: 0;
-  appearance: none;
+/* 特异性 0-2-0，压过全局 input:focus-visible 的 1.5px 外描边（0-1-1） */
+.cfg-step-val:focus-visible,
+.cfg-step-val:focus {
+  outline: none;
+  border: none;
+  box-shadow: none;
 }
 
 body.hover-ok .cfg-step-val:hover {
@@ -2392,7 +2401,6 @@ body.hover-ok .cfg-step-val:hover {
 
 .cfg-step-val:focus {
   color: var(--accent);
-  box-shadow: inset 0 0 0 2px var(--accent-soft);
 }
 
 /* 调色板 */
