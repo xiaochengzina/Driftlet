@@ -264,6 +264,14 @@ Also: users can enable "Edge snapping" on the manager's "Window" tab — when a 
 - With many fixed blocks, use media queries as a fallback: hide decorative elements in short windows so the core functionality stays intact.
 - Self-check: in the manager, shrink the window to half and then double it — content should scale/reflow completely: no clipping, no overflow, no window-level scrollbars.
 
+### 3.4 Network and Security
+
+- A skin window is a full browser (WebView2): `<img>`, `<script src>`, `fetch`, `WebSocket` can all reach external networks; the manager imposes no restrictions.
+- The page's origin is `http://skin.localhost` (the rewritten form of the `skin://` protocol on Windows). `fetch`/`XHR` requests to external sites are cross-origin, so **the target server must return CORS allow headers**; tag-based loading (`<img>`/`<script>`) and WebSocket are not subject to CORS.
+- Skin pages have no CSP constraints — freedom, but it also means that layer of protection is absent: only load resources and scripts you trust yourself.
+- All skins share the same origin (`http://skin.localhost`); the same-origin policy does **not** isolate skins from each other's ordinary resource files. Don't store private data as plain files in the skin folder — user private data should use `password`-type setting items (§4.3), which the platform guarantees will never appear in any page.
+- Code in a skin package is **local code that can access the network**. Consider reminding users on your release page: installing a third-party skin is equivalent to installing a small desktop app.
+
 ### 3.5 Compatibility Authoring (Progressive Enhancement)
 
 The host's runtime floor is Chromium 111 (§3.1), but older runtimes always exist in the field (an offline machine can't update) — the right posture for a skin is **full fidelity above the floor, readable and usable below it** (degrade, don't collapse). Conventions (the bundled isles skins all follow them — use them as the reference implementation):
@@ -274,14 +282,6 @@ The host's runtime floor is Chromium 111 (§3.1), but older runtimes always exis
 - **`color-mix()`**: fall back to a plain variable or a neutral `rgba(128,128,128,x)` gray (works in both light and dark themes); for photo-card scrims use a universal `rgba(0,0,0,x)` black veil.
 - **Features newer than the floor** (e.g. the 125+ CSS math functions, new JS APIs): probe with `@supports` or `'X' in window`, or gate on `__DESK_PP__.hostVersion`;
 - The degradation target is "layout holds, text readable, core function usable" — not pixel-parity with the new runtime.
-
-### 3.4 Network and Security
-
-- A skin window is a full browser (WebView2): `<img>`, `<script src>`, `fetch`, `WebSocket` can all reach external networks; the manager imposes no restrictions.
-- The page's origin is `http://skin.localhost` (the rewritten form of the `skin://` protocol on Windows). `fetch`/`XHR` requests to external sites are cross-origin, so **the target server must return CORS allow headers**; tag-based loading (`<img>`/`<script>`) and WebSocket are not subject to CORS.
-- Skin pages have no CSP constraints — freedom, but it also means that layer of protection is absent: only load resources and scripts you trust yourself.
-- All skins share the same origin (`http://skin.localhost`); the same-origin policy does **not** isolate skins from each other's ordinary resource files. Don't store private data as plain files in the skin folder — user private data should use `password`-type setting items (§4.3), which the platform guarantees will never appear in any page.
-- Code in a skin package is **local code that can access the network**. Consider reminding users on your release page: installing a third-party skin is equivalent to installing a small desktop app.
 
 ### 3.6 Entrance/Exit Effects
 
