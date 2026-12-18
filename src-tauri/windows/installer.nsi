@@ -75,6 +75,9 @@ Var UpdateMode
 Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
+; 卸载时用户对"是否连数据一起清除"的选择：0 = 清除（默认，与旧行为一致），
+; 1 = 保留 config/skins 与两个 AppData 数据根。见 DriftletAskKeepData。
+Var DriftletKeepData
 
 Name "${PRODUCTNAME}"
 ; Driftlet customization: the stock line uses ${COPYRIGHT}, which the
@@ -515,10 +518,14 @@ FunctionEnd
 ; 1. Confirm uninstall page
 ; Driftlet customization: the stock template adds a `Delete app data` checkbox
 ; here (un.ConfirmShow/un.ConfirmLeave, gated on $DeleteAppDataCheckboxState).
-; It is removed — app data is ALWAYS deleted on plain uninstall by
-; NSIS_HOOK_POSTUNINSTALL (installer-hooks.nsh), which covers strictly more
-; than the checkbox did (also $INSTDIR\config / $INSTDIR\skins next to the
-; exe, never touched by the checkbox). Updates ($UpdateMode = 1) keep data.
+; The checkbox is removed — it defaulted to UNCHECKED, was skipped entirely on
+; silent/passive uninstalls, and only covered %APPDATA%, never the config/skins
+; next to the exe. The choice instead lives in un.DriftletAskKeepData, asked at
+; the top of the Uninstall section: default = erase everything (what this
+; uninstaller did unconditionally before), No = keep config/skins and the two
+; AppData roots. NSIS_HOOK_POSTUNINSTALL (installer-hooks.nsh) branches on
+; $DriftletKeepData and covers strictly more than the stock checkbox ever did.
+; Updates ($UpdateMode = 1) keep data and are not asked at all.
 !define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
 
@@ -551,6 +558,15 @@ LicenseLangString driftletLicenseData ${LANG_ENGLISH} "../../../../windows/insta
 ; (i18n.ts settings.autostart) so the two never drift apart.
 LangString autostart ${LANG_ENGLISH} "Launch at login"
 LangString autostart ${LANG_SIMPCHINESE} "开机自启动"
+
+; Driftlet customization: uninstall-time data question (see DriftletAskKeepData).
+; Wording deliberately matches the reinstall page's pair ("erases your data" /
+; "数据将被清除") so the two never drift apart. Default button = Yes = erase,
+; which is what the uninstaller did unconditionally before this prompt existed.
+; 换行用 `$\r$\n` 而不是 `%n`：实测 `%n` 只在 MessageBox 的字面文本里展开，放进
+; LangString 会原样显示成 "%n%n"。
+LangString driftletUninstDataPrompt ${LANG_ENGLISH} "Also erase all Driftlet data — settings, skins and layout presets?$\r$\n$\r$\nChoosing No keeps them, so a later reinstall can use them again. If you change your mind, delete %APPDATA%\${BUNDLEID} and the config/skins folders in the install directory by hand."
+LangString driftletUninstDataPrompt ${LANG_SIMPCHINESE} "是否同时清除 Driftlet 的所有数据——配置、皮肤、布局方案？$\r$\n$\r$\n选择「否」将保留它们，之后重新安装可直接使用；改主意的话，自行删除 %APPDATA%\${BUNDLEID} 与安装目录下的 config、skins 即可。"
 
 ; Driftlet customization: welcome-page text (referenced by the
 ; MUI_WELCOMEPAGE_TEXT define above) — replaces the stock paragraph that
@@ -996,7 +1012,40 @@ Function un.onInit
   ${EndIf}
 FunctionEnd
 
+; Driftlet customization: ask about the data BEFORE anything is removed, so the
+; choice is real (a question shown after the wipe is decoration). Default button
+; is Yes = erase, i.e. exactly what this uninstaller did unconditionally before
+; this prompt existed.
+;
+; Three cases deliberately do NOT ask:
+;   $UpdateMode = 1  — the hooks skip the wipe on updates anyway; asking would
+;                      contradict the "reinstall keeps your data" wording the
+;                      installer shows on that path.
+;   $PassiveMode = 1 / ${Silent} — no UI surface; a MessageBox in silent mode is
+;                      displayed anyway and blocks an unattended uninstall
+;                      (same trap class as the installer's silent dialogs).
+;                      Those paths keep the old behaviour: erase.
+Function un.DriftletAskKeepData
+  StrCpy $DriftletKeepData 0
+  ${If} $UpdateMode = 1
+    Return
+  ${EndIf}
+  ${If} $PassiveMode = 1
+    Return
+  ${EndIf}
+  ${If} ${Silent}
+    Return
+  ${EndIf}
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON1 "$(driftletUninstDataPrompt)" IDYES ask_erase
+  StrCpy $DriftletKeepData 1
+  Return
+  ask_erase:
+  StrCpy $DriftletKeepData 0
+FunctionEnd
+
 Section Uninstall
+
+  Call un.DriftletAskKeepData
 
   !ifmacrodef NSIS_HOOK_PREUNINSTALL
     !insertmacro NSIS_HOOK_PREUNINSTALL
