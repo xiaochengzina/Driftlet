@@ -9,8 +9,15 @@
 ;
 ; 简体中文语言文件不随 Inno 分发（官方包只带 29 个语言，无中文），故 vendored 在
 ; inno\ChineseSimplified.isl —— 第三方贡献版（头部标注 Inno Setup 6.5.0+，
-; 维护者 Zhenghan Yang，来源 jrsoftware/issrc）。本机 6.7.3 实测可编译；
-; 升级 Inno 时要重新验证兼容性。
+; 维护者 Zhenghan Yang，来源 jrsoftware/issrc 仓库 main 分支 Files/Languages/）。
+; 本机 6.7.3 实测可编译；升级 Inno 时要重新验证兼容性。
+;
+; 编码口径（本机 ISCC 6.7.3 实测，别"好心"改）：这份 .isl 与上游逐字节相同
+; （归一行尾后 sha256 前缀 bf0751fa，21516 字节），而上游自己就**不带 BOM**——
+; Inno 6.3+ 对 .isl 一律按 UTF-8 读，随包 29 份官方语言文件（含日/韩/泰/阿拉伯）
+; 全是无 BOM UTF-8，补 BOM 只会破坏与上游的哈希对拍。.gitattributes 的 eol=lf
+; 会把它归一成 LF，实测无 BOM + LF 照样编得过，也不必为它加行尾例外。
+; 本脚本自身同样是无 BOM UTF-8（中文只在注释里），实测可编。
 
 #define MyAppName "Driftlet"
 #define MyAppVersion "1.2.9"
