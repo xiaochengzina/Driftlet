@@ -3,7 +3,7 @@
 // 字段定义不在这里：`src/js/types/gen/*.ts` 由 ts-rs 从 Rust 结构体生成
 // （`cargo test` 触发导出，见 src-tauri/src/skin/types.rs 与 commands.rs 的
 // `#[cfg_attr(test, derive(ts_rs::TS))]`）。本文件只做「全局名 → 生成类型」的
-// 一行映射，让 .js 里的 JSDoc 能直接写 `SkinInfo` 而不必带长 import 路径。
+// 一行映射，让模块里（含 JSDoc 注释）能直接写 `SkinInfo` 而不必带长 import 路径。
 //
 // 新增一个要暴露给前端的结构体 = 在 Rust 侧加派生 + 在这里加一行别名；
 // 改字段则完全不用动前端——CI 会在生成物与入库文件不一致时失败。
