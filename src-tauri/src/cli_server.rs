@@ -312,10 +312,12 @@ pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
             "实例令牌不符（可能连到了另一个 Driftlet 实例）",
         );
     }
-    // 写操作留审计痕迹（app_log 会收进日志窗口）。args 只记条数与首项摘要，
-    // 不把用户路径整段抄进日志——里面可能有敏感目录名。
+    // 写操作留审计痕迹，**必须 Warn 级**：app_log 只把 Warn 及以上 push 进日志
+    // 窗口缓冲（Info 级操作流水仅到 stderr，见《关键机制》「日志窗口与 app_log」），
+    // 而这条恰恰是用户没在界面上点过的改动——「谁动了我的桌面」唯一可查的记录。
+    // args 只记条数与每项长度，不把用户路径整段抄进日志（里面可能有敏感目录名）。
     if Op::parse(&req.op).map(|o| o.tier()) == Some(Tier::Write) {
-        log::info!("cli-audit: op={} args={}", req.op, arg_summary(&req.args));
+        log::warn!("cli-audit: op={} args={}", req.op, arg_summary(&req.args));
     }
     let Some(op) = Op::parse(&req.op) else {
         log::warn!("cli: rejected unknown op {:?}", req.op);
