@@ -3,10 +3,12 @@ name: Release
 # 发布候选构建。开发、发布同在本仓库同一条 main 线上。
 #
 # 触发方式：仅手动（workflow_dispatch）。流程：
-#   1. 仓库卫生闸门（版本号四处一致 + i18n + 双版文档，同 ci.yml 一份脚本）
-#   2. 前端构建 + 后端测试 + tauri build 出 NSIS 安装包 ×2（标准版 + 离线版
-#      ——离线版经 tauri.offline.conf.json 覆盖内嵌 WebView2 完整运行时，
-#      面向无网络机器；应用内更新仍只下载标准版）
+#   1. 仓库卫生闸门（版本号各处一致 + i18n 键对等 + 双版文档对拍 + 浮层取值
+#      作用域，同 ci.yml 一份脚本）
+#   2. 前端构建 + 三道发布候选闸（前端类型 / IPC 生成物漂移 / 内置族共享基线）
+#      + 后端测试 + tauri build 出 NSIS 安装包 ×2（标准版 + 离线版——离线版经
+#      tauri.offline.conf.json 覆盖内嵌 WebView2 完整运行时，面向无网络机器；
+#      应用内更新仍只下载标准版）
 #   3. 两个包各算 SHA-256 并上传为 workflow artifact——发布前从这里下载产物
 #      实机过一遍，再上传到 GitHub Release
 #   4. run 摘要写出两个包的 SHA-256；release notes 末尾的 `SHA256:` 一行填
@@ -57,6 +59,26 @@ jobs:
 
       - name: Frontend build
         run: npm ci && npm run build
+
+      # 发布候选专属的三道正确性闸。动机不是重复 ci.yml——而是 ci.yml 开了
+      # concurrency.cancel-in-progress：连推多笔时旧run会被砍掉，**发版这一刻所在的
+      # commit 完全可能从未跑绿过 CI**（2026-12-17 实测就出现过 cancelled 的中间笔）。
+      # 出厂包之前把这三条自己判一遍：
+      #   ① 前端类型闸（迁移后 src/js 全是 .ts，类型错=真会坏的分支）；
+      #   ② IPC 生成物漂移（Rust 结构改了却没提交生成物 → 前端按旧形状取值）；
+      #   ③ 内置族共享基线漂移（examples/shared 是唯一事实源）。
+      # fmt / clippy 刻意不搬：它们不影响出厂二进制的正确性，ci.yml 已管。
+      - name: TypeScript check
+        run: npm run typecheck
+
+      - name: IPC bindings up to date
+        shell: pwsh
+        run: |
+          $dirty = git status --porcelain -- src/js/types/gen
+          if ($dirty) { Write-Host "生成物与 Rust 结构不一致:`n$dirty"; exit 1 }
+
+      - name: Isles shared-base drift check
+        run: node examples/sync-shared.cjs --check
 
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
