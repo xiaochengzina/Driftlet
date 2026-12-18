@@ -319,7 +319,8 @@ class App {
                Ctrl/Cmd+F 展开；有查询词时强制保持展开，清空后 Esc/再点收起 -->
           <div class="sidebar-search">
             <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input id="skin-search" type="text" placeholder="${t('list.searchPlaceholder')}" autocomplete="off" spellcheck="false" />
+            <input id="skin-search" type="text" placeholder="${t('list.searchPlaceholder')}" autocomplete="off" spellcheck="false"
+                   aria-label="${t('list.searchPlaceholder')}" />
             <button id="skin-search-clear" class="search-clear" title="${t('list.searchClear')}">
               <svg width="10" height="10" viewBox="0 0 12 12"><line x1="2" y1="2" x2="10" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="10" y1="2" x2="2" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
             </button>
@@ -479,6 +480,8 @@ class App {
         const s = document.createElement('span');
         s.className = `brand-warn brand-warn-${level}`;
         s.title = hint;
+        s.tabIndex = 0;                 // 说明只在 title 里，不可聚焦就等于没有
+        s.setAttribute('aria-label', hint);
         // 警告三角（feather alert-triangle，静态无插值）+ 文字
         s.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
         s.appendChild(document.createTextNode(label));

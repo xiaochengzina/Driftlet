@@ -64,7 +64,8 @@ export default class Settings {
 
     const tab = this.activeTab;
     overlay.innerHTML = `
-      <div class="panel settings-panel">
+      <div class="panel settings-panel" role="dialog" aria-modal="true"
+         aria-label="${escAttr(t('settings.title'))}">
         <div class="panel-head">
           <h2>${t('settings.title')}</h2>
           <button class="panel-close" title="${t('common.close')}">

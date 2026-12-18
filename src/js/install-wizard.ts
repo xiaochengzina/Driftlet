@@ -38,6 +38,9 @@ export default class InstallWizard {
 
     this.overlay = document.createElement('div');
     this.overlay.className = 'wizard-overlay';
+    this.overlay.setAttribute('role', 'dialog');
+    this.overlay.setAttribute('aria-modal', 'true');
+    this.overlay.setAttribute('aria-label', t('wizard.title'));
     this.overlay.innerHTML = `
       <div class="wizard-titlebar">
         <span class="wizard-title">${t('wizard.title')}</span>

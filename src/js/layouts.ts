@@ -90,7 +90,8 @@ export default class LayoutPanel {
       ? t('layout.footerCount', { count: this.layouts.length }) + ' · '
       : '') + t('layout.footerHint');
     overlay.innerHTML = `
-      <div class="panel wide layout-panel">
+      <div class="panel wide layout-panel" role="dialog" aria-modal="true"
+          aria-label="${escAttr(t('layout.title'))}">
         <div class="panel-head">
           <div>
             <h2>${t('layout.title')}</h2>

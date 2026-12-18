@@ -319,20 +319,20 @@ export class SkinControls {
         case 'multiselect': {
           const selected = Array.isArray(value) ? value : [];
           row = `<div class="form-row form-row-block">${labelCell}
-            <div class="cfg-chips" data-key="${key}">
+            <div class="cfg-chips" data-key="${key}" role="group" aria-label="${escAttr(labelText)}">
               ${(def.options || []).map(o =>
                 `<button class="cfg-chip ${selected.includes(o.value) ? 'active' : ''}"
-                  data-value="${escAttr(o.value)}">${esc(optText(o))}</button>`
+                  data-value="${escAttr(o.value)}" aria-pressed="${selected.includes(o.value)}">${esc(optText(o))}</button>`
               ).join('')}
             </div></div>`;
           break;
         }
         case 'radio':
           row = `<div class="form-row form-row-block">${labelCell}
-            <div class="cfg-segments" data-key="${key}">
+            <div class="cfg-segments" data-key="${key}" role="radiogroup" aria-label="${escAttr(labelText)}">
               ${(def.options || []).map(o =>
                 `<button class="cfg-segment ${o.value === value ? 'active' : ''}"
-                  data-value="${escAttr(o.value)}">${esc(optText(o))}</button>`
+                  data-value="${escAttr(o.value)}" role="radio" aria-checked="${o.value === value}">${esc(optText(o))}</button>`
               ).join('')}
             </div></div>`;
           break;
@@ -408,9 +408,9 @@ export class SkinControls {
                         ['fri', t('editor.wdFri')], ['sat', t('editor.wdSat')], ['sun', t('editor.wdSun')]];
           const selected = Array.isArray(value) ? value : [];
           row = `<div class="form-row form-row-block">${labelCell}
-            <div class="cfg-chips" data-key="${key}">
+            <div class="cfg-chips" data-key="${key}" role="group" aria-label="${escAttr(labelText)}">
               ${DAYS.map(([v, l]) =>
-                `<button class="cfg-chip ${selected.includes(v) ? 'active' : ''}" data-value="${v}">${l}</button>`
+                `<button class="cfg-chip ${selected.includes(v) ? 'active' : ''}" data-value="${v}" aria-pressed="${selected.includes(v)}">${l}</button>`
               ).join('')}
             </div></div>`;
           break;
@@ -697,6 +697,7 @@ export class SkinControls {
       $$('.cfg-chip', group).forEach(chip => {
         chip.addEventListener('click', () => {
           chip.classList.toggle('active');
+          chip.setAttribute('aria-pressed', String(chip.classList.contains('active')));
           const values = [...$$('.cfg-chip.active', group)]
             .map(c => c.dataset.value);
           this.h.saveCustomSetting(group.dataset.key, values);
@@ -709,8 +710,10 @@ export class SkinControls {
       $$('.cfg-segment', group).forEach(seg => {
         seg.addEventListener('click', () => {
           if (seg.classList.contains('active')) return;
-          $$('.cfg-segment', group).forEach(s =>
-            s.classList.toggle('active', s === seg));
+          $$('.cfg-segment', group).forEach(s => {
+            s.classList.toggle('active', s === seg);
+            s.setAttribute('aria-checked', String(s === seg));
+          });
           this.h.saveCustomSetting(group.dataset.key, seg.dataset.value);
         });
       });

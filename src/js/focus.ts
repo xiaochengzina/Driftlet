@@ -86,7 +86,8 @@ export default class FocusPanel {
     const overlay = document.createElement('div');
     overlay.className = 'confirm-overlay' + (wasOpen ? ' no-anim' : '');
     overlay.innerHTML = `
-      <div class="panel focus-panel">
+      <div class="panel focus-panel" role="dialog" aria-modal="true"
+         aria-label="${escAttr(t('focus.title'))}">
         <div class="panel-head">
           <div>
             <h2>${t('focus.title')}</h2>

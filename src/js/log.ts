@@ -1,4 +1,4 @@
-import { $$, $, $select, elOf, selectOf } from './dom';
+import { $$, $, $select, elOf, selectOf, escAttr } from './dom';
 /**
  * log.ts — 日志窗口（label "log"，由设置页「高级」页签 open_log_window 创建；
  * 打开成功后设置页自动关闭）
@@ -181,8 +181,8 @@ function renderShell(): void {
         <span class="brand-sub">${t('log.title')}</span>
       </div>
       <div class="win-btns">
-        <button id="btn-minimize" class="win-btn"><svg width="12" height="12" viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-        <button id="btn-close" class="win-btn win-btn-close"><svg width="12" height="12" viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+        <button id="btn-minimize" class="win-btn" title="${escAttr(t('app.minimize'))}"><svg width="12" height="12" viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+        <button id="btn-close" class="win-btn win-btn-close" title="${escAttr(t('common.close'))}"><svg width="12" height="12" viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
       </div>
     </div>
     <div class="log-toolbar">

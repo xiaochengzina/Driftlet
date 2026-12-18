@@ -11,7 +11,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import API from './api';
 import showToast from './toast';
 import { t } from './i18n';
-import { esc, bindEsc, closeOnMaskClick, $, $button } from './dom';
+import { esc, escAttr, bindEsc, closeOnMaskClick, $, $button } from './dom';
 import { checkUpdatesManual } from './update-check';
 
 export default class AboutPanel {
@@ -39,7 +39,8 @@ export default class AboutPanel {
     const overlay = document.createElement('div');
     overlay.className = 'confirm-overlay';
     overlay.innerHTML = `
-      <div class="panel wide about-agreement-panel">
+      <div class="panel wide about-agreement-panel" role="dialog" aria-modal="true"
+          aria-label="${escAttr(t('about.agreement'))}">
         <div class="panel-head">
           <h2>${t('about.agreement')}</h2>
           <button class="panel-close" title="${t('common.close')}">
@@ -84,7 +85,8 @@ export default class AboutPanel {
     const overlay = document.createElement('div');
     overlay.className = 'confirm-overlay';
     overlay.innerHTML = `
-      <div class="panel about-panel">
+      <div class="panel about-panel" role="dialog" aria-modal="true"
+         aria-label="${escAttr(t('about.title'))}">
         <div class="panel-head">
           <h2>${t('about.title')}</h2>
           <button class="panel-close" title="${t('common.close')}">
