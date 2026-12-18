@@ -73,6 +73,9 @@ type WindowConfigChanged = { skinId: string; key: string; value: unknown };
 /** data-key 落在控件上的四种形态（赋值型三种 + 容器 div） */
 type CfgCtrl = FormElement | HTMLDivElement;
 
+/** 皮肤设置页的分组聚合：组显示名 + 组内控件定义（数组序 = 显示顺序） */
+type SettingGroup = { name: string; defs: SkinSettingDef[] };
+
 /** bindListControl 的注入项：任务 / 待办 / 带日期任务三种列表共用骨架 */
 type ListControlOpts<T> = {
   onChange: (e: Event, save: () => void) => void;
@@ -735,12 +738,12 @@ export default class SkinEditor {
     // 语言下同组归并
     const pick = pickLocalized;
 
-    const groups = [];
-    const byName = new Map();
+    const groups: SettingGroup[] = [];
+    const byName = new Map<string, SettingGroup>();
     for (const def of schema) {
       const name = pick(def.group_en, def.group_zh);
       if (!byName.has(name)) {
-        const g = { name, defs: [] };
+        const g: SettingGroup = { name, defs: [] };
         byName.set(name, g);
         groups.push(g);
       }

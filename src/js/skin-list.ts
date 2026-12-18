@@ -379,7 +379,7 @@ export default class SkinList {
     anchor.classList.add('open');
     const menu = document.createElement('div');
     menu.className = 'group-menu';
-    const item = (act, svg, label, cls = '') => `<button data-act="${act}"${cls ? ` class="${cls}"` : ''}>
+    const item = (act: string, svg: string, label: string, cls = ''): string => `<button data-act="${act}"${cls ? ` class="${cls}"` : ''}>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>
         ${label}
       </button>`;

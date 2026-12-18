@@ -16,7 +16,8 @@
     "noFallthroughCasesInSwitch": true,
     "noImplicitThis": true,
     "noImplicitReturns": true,
-    "noUncheckedIndexedAccess": true
+    "noUncheckedIndexedAccess": true,
+    "noImplicitAny": true
   },
   // src/js 已全部是 .ts（2026-12-18 迁移完成），不再需要 allowJs/checkJs。
   // vite.config.ts 刻意不纳入：它需要 @types/node（node:url / process），
