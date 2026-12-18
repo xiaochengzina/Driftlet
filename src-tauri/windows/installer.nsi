@@ -210,7 +210,18 @@ Function DriftletLicensePageShow
   ${If} $DriftletLicenseFont == ""
     CreateFont $DriftletLicenseFont "$(^Font)" "$(^FontSize)" "400"
   ${EndIf}
-  GetDlgItem $R0 $HWNDPARENT 1000
+  ; 控件句柄：MUI2 在调我们的 SHOW 之前已经 FindWindow/GetDlgItem 过一次
+  ; （Pages/License.nsh:125-128），所以直接复用它的变量——**许可页的父窗口是子对话框
+  ; `#32770`，不是 $HWNDPARENT**，按 $HWNDPARENT 取 1000 号会得到空句柄，
+  ; 消息静默丢弃（第一版就栽在这里：编译通过、截图不变）。取不到时按同一路径自取。
+  StrCpy $R0 "$mui.LicensePage.LicenseText"
+  ${If} $R0 == ""
+    FindWindow $R3 "#32770" "" $HWNDPARENT
+    GetDlgItem $R0 $R3 1000
+  ${EndIf}
+  ${If} $R0 == ""
+    Return
+  ${EndIf}
   SendMessage $R0 ${WM_SETFONT} $DriftletLicenseFont 1
 
   ; 兜底（与 WM_SETFONT 同时发，省得再跑一轮）：RichEdit 里**字符格式优先于控件
