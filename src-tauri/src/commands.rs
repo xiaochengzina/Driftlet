@@ -3123,6 +3123,26 @@ pub fn set_pause_rendering_when_hidden(
 /// 实验：共享皮肤渲染进程开关（默认开）。**只在启动时生效**——WebView2 的浏览器
 /// 参数在环境创建时确定，运行期改会造出参数不一致的窗口，故这里只落盘，界面提示
 /// 「完全退出应用后重启生效」。取值与生效点见 factory::SHARE_RENDERER_PROCESS 头注。
+/// 打开/关闭命令行控制面。**默认关**：开着等于允许本机同用户进程通过
+/// `driftlet.exe <op>` 改应用状态（含 backup-import 整体覆盖 config+skins），
+/// 所以只读命令随时可用、写命令必须显式打开这个开关。
+#[tauri::command]
+pub fn set_cli_control(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    on: bool,
+) -> Result<(), String> {
+    require_manager(&window)?;
+    let state = app.state::<AppState>();
+    let lang = state.lang();
+    let mut config = state.config.lock().unwrap_or_else(|e| e.into_inner());
+    config.cli_control_enabled = on;
+    config::save_config(&state.config_dir, &config)
+        .map_err(|e| trf(&lang, Key::ConfigSaveFailed, &[&e.to_string()]))?;
+    log::info!("cli control {}", if on { "ENABLED" } else { "disabled" });
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_share_renderer_process(
     window: tauri::WebviewWindow,

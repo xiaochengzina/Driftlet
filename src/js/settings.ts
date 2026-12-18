@@ -32,6 +32,8 @@ export default class Settings {
   titlebarWarnings = true;
   pauseRenderingHidden = true;
   shareRendererProcess = false;
+  /** 命令行控制面开关（默认关，见 commands.rs::set_cli_control） */
+  cliControl = false;
   activeTab: SettingsTab = 'general';
 
   async open(): Promise<void> {
@@ -47,6 +49,7 @@ export default class Settings {
     this.pauseRenderingHidden = config?.pause_rendering_when_hidden !== false;
     // 默认开：仅显式存了 false 才视为关闭（与后端 serde default 一致）
     this.shareRendererProcess = config?.share_renderer_process !== false;
+    this.cliControl = config?.cli_control_enabled === true;
 
     this.render();
   }
@@ -128,6 +131,16 @@ export default class Settings {
             </div>
             <label class="toggle">
               <input type="checkbox" id="cfg-shr" ${this.shareRendererProcess ? 'checked' : ''}>
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="settings-row">
+            <div>
+              <label>${t('settings.cliControl')}</label>
+              <div class="hint">${t('settings.cliControlHint')}</div>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="cfg-cli" ${this.cliControl ? 'checked' : ''}>
               <span class="slider"></span>
             </label>
           </div>
@@ -268,6 +281,20 @@ export default class Settings {
       try {
         await API.setShareRendererProcess(on);
         showToast(on ? t('settings.shareRendererOn') : t('settings.shareRendererOff'), on ? 'success' : 'info');
+      } catch (err) {
+        inputOf(e).checked = !on;
+        showToast(t('common.setFailed') + String(err), 'error');
+      }
+    };
+
+    // 命令行控制面：默认关。开着即把"改状态"的 CLI 命令开放给本机同用户进程，
+    // 所以文案里明确写出包含 backup-import 整体覆盖（见 i18n 的 hint）。
+    $input('#cfg-cli', overlay).onchange = async (e) => {
+      const on = inputOf(e).checked;
+      try {
+        await API.setCliControl(on);
+        this.cliControl = on;
+        showToast(on ? t('settings.cliControlOn') : t('settings.cliControlOff'), on ? 'info' : 'success');
       } catch (err) {
         inputOf(e).checked = !on;
         showToast(t('common.setFailed') + String(err), 'error');

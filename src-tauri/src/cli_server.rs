@@ -174,6 +174,24 @@ fn writer_all(stream: &std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn serve_loop(_app: AppHandle, _token: String) {}
 
+/// 审计日志用的参数摘要：只暴露条数与每项长度，不落用户路径原文。
+fn arg_summary(args: &serde_json::Value) -> String {
+    match args.as_array() {
+        Some(list) if list.is_empty() => "[]".to_string(),
+        Some(list) => {
+            let lens: Vec<String> = list
+                .iter()
+                .map(|v| {
+                    let n = v.as_str().map(str::len).unwrap_or_else(|| v.to_string().len());
+                    n.to_string()
+                })
+                .collect();
+            format!("{} 项，长度 {}", list.len(), lens.join("/"))
+        }
+        None => "非数组".to_string(),
+    }
+}
+
 /// 处理一条请求。纯函数便于单测（不碰管道）。
 pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
     let req: cli_proto::Request = match serde_json::from_str(line) {
@@ -195,6 +213,11 @@ pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
             code::BAD_TOKEN,
             "实例令牌不符（可能连到了另一个 Driftlet 实例）",
         );
+    }
+    // 写操作留审计痕迹（app_log 会收进日志窗口）。args 只记条数与首项摘要，
+    // 不把用户路径整段抄进日志——里面可能有敏感目录名。
+    if Op::parse(&req.op).map(|o| o.tier()) == Some(Tier::Write) {
+        log::info!("cli-audit: op={} args={}", req.op, arg_summary(&req.args));
     }
     let Some(op) = Op::parse(&req.op) else {
         log::warn!("cli: rejected unknown op {:?}", req.op);

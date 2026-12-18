@@ -304,6 +304,10 @@ const API = {
   setPauseRenderingWhenHidden(on: boolean): Promise<void> {
     return invoke<void>('set_pause_rendering_when_hidden', { on });
   },
+  setCliControl(on: boolean): Promise<void> {
+    return invoke<void>('set_cli_control', { on });
+  },
+
   setShareRendererProcess(on: boolean): Promise<void> {
     return invoke<void>('set_share_renderer_process', { on });
   },
