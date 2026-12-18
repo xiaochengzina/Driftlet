@@ -194,9 +194,9 @@ zh.TaskDesktopIcon=创建桌面快捷方式
 ; 分组头：措辞与标点都跟语言包的 AdditionalIcons 同形（zh 带全角冒号）
 en.TaskGroupStartup=Startup options:
 zh.TaskGroupStartup=启动选项：
-; 卸载进度页的复选框（默认勾选 = 连数据一起删）
-en.UninstDeleteData=Delete all data (settings, skins, layouts)
-zh.UninstDeleteData=删除所有数据（配置、皮肤、布局方案）
+; 卸载时在删除开始前问一次（默认按钮 = 是 = 连数据一起删）
+en.UninstDeleteDataQ=Also delete all data (settings, skins and layout presets)?%n%nChoosing No keeps these files in the install folder and in AppData.
+zh.UninstDeleteDataQ=是否同时删除所有数据（配置、皮肤、布局方案）？%n%n选择「否」将保留安装目录与 AppData 下的这些文件。
 
 [Files]
 Source: "{#ReleaseExe}"; DestDir: "{app}"; Flags: ignoreversion
@@ -297,23 +297,7 @@ begin
 end;
 
 var
-  UninstDataCheck: TNewCheckBox;
-
-procedure InitializeUninstallProgressForm();
-begin
-  // 「删除所有数据」复选框，默认勾选。Inno 的卸载器没有原生选项位，也造不出
-  // 删除之前的自定义页（实测 CreateUninstallDialogPage / TUninstallPage 都不存在，
-  // 语言包里也没有对应消息），所以挂进度表单的页容器上；数据删除挪到
-  // usPostUninstall 才执行，勾选状态在这之前一直可改。
-  UninstDataCheck := TNewCheckBox.Create(UninstallProgressForm);
-  UninstDataCheck.Parent := UninstallProgressForm.InnerNotebook;
-  UninstDataCheck.Left := ScaleX(9);
-  UninstDataCheck.Top := UninstallProgressForm.InnerNotebook.Height - ScaleY(28);
-  UninstDataCheck.Width := UninstallProgressForm.InnerNotebook.Width - ScaleX(18);
-  UninstDataCheck.Height := ScaleY(20);
-  UninstDataCheck.Caption := CustomMessage('UninstDeleteData');
-  UninstDataCheck.Checked := True;
-end;
+  UninstDeleteData: Boolean;
 
 procedure UninstKillApp;
 var
@@ -323,14 +307,52 @@ begin
   // （实测：装 60 个文件 + 播种 4 个，运行中静默卸载 rc=0，最后只剩
   // driftlet.exe 和空壳目录）。先 WM_CLOSE 走正常退出，等不到再强杀——
   // 直接 /F 会跳过应用的落盘收尾，所以不是一上来就强杀。
+  // /T 是必须的：driftlet.exe 会派生 msedgewebview2.exe 子进程，父进程死了
+  // 子进程还能多活几百毫秒并握着 EBWebView 下的文件锁（实测同样一次
+  // DelTree 有概率整片留下），只杀父进程不够。
   // 已知边界：按映像名匹配，用户把 exe 改名运行就兜不住，此时仍会留下被占用的
   // 文件而 Inno 照样返回成功——这条与 NSIS 侧 CheckIfAppIsRunning 同级。
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "driftlet.exe"', '',
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "driftlet.exe" /T', '',
        SW_HIDE, ewWaitUntilTerminated, R);
   Sleep(1500);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "driftlet.exe" /F', '',
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "driftlet.exe" /T /F', '',
        SW_HIDE, ewWaitUntilTerminated, R);
   Sleep(800);
+end;
+
+function UninstDelTree(const Path: String): Boolean;
+var
+  I: Integer;
+begin
+  // 删除是尽力而为：WebView2 子进程释放文件锁有先后，一次失败就重试，
+  // 最多 6 次共约 3 秒；仍删不掉就记日志（Inno 自己不会因此报错）
+  Result := False;
+  for I := 1 to 6 do
+  begin
+    if DelTree(Path, True, True, True) and (not DirExists(Path)) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    if not DirExists(Path) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    Sleep(500);
+  end;
+  Log('UNINST 删除未完全成功: ' + Path);
+end;
+
+procedure UninstAskData;
+begin
+  // 问在删除开始之前，而不是挂在进度页上：进度页不暂停，手慢的用户根本点不到
+  // （维护者实机反馈）。Inno 的卸载器没有原生选项位，也造不出自定义页
+  // （实测 CreateUninstallDialogPage / TUninstallPage 都不存在，isl 里也没有对应
+  // 消息），所以只能是对话框——默认按钮 = 是 = 删除数据，与"默认勾选"同义。
+  // 静默档配 /SUPPRESSMSGBOXES 时按默认值返回（实测），即无人值守也删数据。
+  UninstDeleteData := SuppressibleMsgBox(CustomMessage('UninstDeleteDataQ'), mbConfirmation,
+                                         MB_YESNO, IDYES) = IDYES;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -339,13 +361,15 @@ var
 begin
   // 事件函数只能有一个同名实现（写成 CurUninstallStepChanged2 之类的不会被调）
   if CurUninstallStep = usUninstall then
+  begin
     UninstKillApp;
+    UninstAskData;
+  end;
   if CurUninstallStep <> usPostUninstall then
     Exit;
   AssocChanged(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
   AppDir := ExpandConstant('{app}');
-  // 复选框没建成（异常路径）按默认行为删数据，与静默档一致
-  if (UninstDataCheck = nil) or UninstDataCheck.Checked then
+  if UninstDeleteData then
   begin
     // 三个根：安装目录（配置与皮肤按 lib.rs 的 resolve_portable_dir 就在 exe 旁）
     // + 受保护安装回退出来的 %APPDATA%/%LOCALAPPDATA% 下的 BUNDLEID 目录。
@@ -353,10 +377,10 @@ begin
     // {userlocalappdata}/{commonlocalappdata} 编得过但运行期报 Unknown constant。
     // DelTree 的四个参数也实测过：(True,True,True) 才递归删净，
     // (False,False,False) 与 (True,False,False) 都留原样。
-    DelTree(ExpandConstant('{userappdata}\{#MyAppId}'), True, True, True);
-    DelTree(ExpandConstant('{localappdata}\{#MyAppId}'), True, True, True);
-    DelTree(AppDir, True, True, True);
-    Log('UNINST 删除数据: 已删 ' + AppDir + ' 与两个 BUNDLEID 数据根');
+    UninstDelTree(ExpandConstant('{userappdata}\{#MyAppId}'));
+    UninstDelTree(ExpandConstant('{localappdata}\{#MyAppId}'));
+    UninstDelTree(AppDir);
+    Log('UNINST 删除数据: 已处理 ' + AppDir + ' 与两个 BUNDLEID 数据根');
   end
   else
     Log('UNINST 保留数据: ' + AppDir + ' 下的 config/skins 未删');
