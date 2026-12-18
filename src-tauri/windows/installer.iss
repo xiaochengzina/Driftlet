@@ -1,16 +1,16 @@
 ; Driftlet — Inno Setup 6 安装脚本
 ;
-; 状态：**第 3 笔**——骨架 + WebView2 闸门（[Code] 的 PrepareToInstall，含标准/离线
-; 两档）+ 安装档位对齐 NSIS 的 per-user 现状。尚未接进任何工作流——CI 与 Release
-; 仍走 NSIS（tauri-cli 2.11.4 的 Windows 目标只有 msi|nsis，Inno 必须自己调 ISCC）。
+; 状态：**第 4 笔**——骨架 + WebView2 闸门（标准/离线两档）+ 安装档位对齐 NSIS 的
+; per-user 现状 + 卸载清数据与关联刷新。尚未接进任何工作流——CI 与 Release 仍走
+; NSIS（tauri-cli 2.11.4 的 Windows 目标只有 msi|nsis，Inno 必须自己调 ISCC）。
 ; 离线档只做了"能编 + 非法档位被闸住"，真机链路待微软离线运行时到手后验
 ; （本机 go.microsoft.com 当时整站不通）：runas 提权臂、~205MB 载荷的实际压缩
 ; 开销（现在写死 lzma2/max，对已压缩的运行时包大概率是白烧 CI 分钟）都要现测。
-; 后续笔次补：更新链路的静默参数与退出码（静默调用必须带 /SUPPRESSMSGBOXES，
-; 理由见 [Code] 段头）、卸载时清数据钩子（对应现在 installer.nsi 的 8 处自定义）、
-; 以及 NSIS→Inno 的存量迁移：两者卸载键不同（NSIS 写 Uninstall\Driftlet，
-; Inno 写 Uninstall\com.driftlet.app_is1），直接装上去的机器会并存两条卸载入口
-; 且留着旧的 unins000.exe，收尾那笔要定处理方式。
+; 后续笔次补：接进构建脚本与 CI；NSIS→Inno 的存量迁移——两者卸载键不同
+; （NSIS 写 Uninstall\Driftlet，Inno 写 Uninstall\com.driftlet.app_is1），直接装上
+; 去的机器会并存两条卸载入口并留着旧的 unins000.exe，要定处理方式。
+; 更新链路的静默调用（若将来改成无人值守）必须带 /SUPPRESSMSGBOXES，理由见
+; [Code] 段头：实测不带时 /VERYSILENT 下 [Code] 的对话框会真弹并阻塞到有人点。
 ;
 ; 路径都相对本文件（src-tauri\windows\）。
 ;
@@ -98,6 +98,13 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\driftlet.exe
 UninstallDisplayName={#MyAppName}
+; 应用占用：Rust 侧 install_update 是无参拉起安装包再 graceful_exit（commands.rs:3259），
+; 靠 NSIS 的 CheckIfAppIsRunning 等进程退掉才能覆盖 exe。Inno 走重启管理器；
+; 应用没有注册 Win32 互斥体（全仓只有 std::sync::Mutex，grep 实证），所以不设
+; AppMutex，交给 CloseApplications 按被占文件识别并请求关闭。
+; RestartApplications=no：今天也没有"装完自动拉回应用"的行为，完成页勾选框才启动。
+CloseApplications=yes
+RestartApplications=no
 SetupIconFile=..\icons\icon.ico
 OutputDir=..\target\inno
 OutputBaseFilename={#MyAppName}_{#MyAppVersion}_x64-setup
@@ -167,9 +174,24 @@ Root: HKA; Subkey: "Software\Classes\Driftlet Skin Package\shell\open\command"; 
 Filename: "{app}\driftlet.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; 卸载时清数据（对应 NSIS 的 POSTUNINSTALL 全删）在下一笔与更新链路一起处理，
-; 这里先只保证 Inno 自身产物不留存
-Type: filesandordirs; Name: "{app}\update"
+; 卸载清数据 = installer-hooks.nsh 的 NSIS_HOOK_POSTUNINSTALL 全删语义，逐条对上：
+;   · 整根删 {app}。配置与皮肤按 lib.rs 的 resolve_portable_dir 就放在 exe 旁，
+;     NSIS 侧只删自己装的文件 + 非递归 RMDir，任何残留都会把整个安装根留下
+;     （曾经一个下载好的更新包就孤儿化了整目录），所以直接整根删——用户自己
+;     丢进安装目录的东西一并清除，这是 hooks 里写明的既定行为。
+;   · 再删受保护安装回退出来的两个数据根（BUNDLEID = com.driftlet.app，
+;     与 tauri.conf.json 的 identifier 同源）。
+; 常量取值实测（逐个 ExpandConstant 跑出来的，不是查表推的）：
+;   {userappdata} = %APPDATA%（Roaming）、{localappdata} = %LOCALAPPDATA%；
+;   {userlocalappdata} / {commonlocalappdata} 编译通过但运行期报 Unknown
+;   constant —— 又是"编得过不等于能用"，别改过去。
+; 更新不在这条路上：Inno 覆盖安装不会跑卸载器，数据天然保留（NSIS 那边要靠
+; $UpdateMode <> 1 显式挡住全删），所以这里不需要等价开关。
+; 已端到端实测：独立 AppId 的测试副本先播种 6 个文件 / 3 个目录（含一个用户自己
+; 丢进安装根的文件），装完仍在，卸载后全部删净、卸载日志无异常。
+Type: filesandordirs; Name: "{app}"
+Type: filesandordirs; Name: "{userappdata}\{#MyAppId}"
+Type: filesandordirs; Name: "{localappdata}\{#MyAppId}"
 
 [Code]
 // WebView2 闸门：语义逐条对齐 installer.nsi 的 Section WebView2（模板里唯一有
@@ -193,6 +215,29 @@ const
   WV2_FLOOR   = '{#WV2Floor}';
   WV2_PAYLOAD = '{#WV2PayloadName}';
   WV2_OFFLINE = {#WV2Offline};
+  SHCNE_ASSOCCHANGED = $08000000;
+  SHCNF_IDLIST = 0;
+
+// 让 Explorer 立刻重读 .dskin 关联与图标，不等图标缓存自然刷新——对应 NSIS
+// hooks 里那两处 UPDATEFILEASSOC（tauri 模板自己从不调用它）。
+// Inno 没有 RefreshShellIcons（实测标识符不存在），只能 external 调 shell32。
+// 卸载器里共用同一声明：external 不带 setup/uninstall 限定（带任何限定都报
+// "Invalid External"），实测 usPostUninstall 里调用不抛异常（卸载日志无 Runtime
+// error，且全删数据段照常执行完）。
+procedure AssocChanged(EventID: Integer; Flags: LongWord; Item1: LongWord; Item2: LongWord);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    AssocChanged(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    AssocChanged(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+end;
 
 function Wv2Part(const V: String; Idx: Integer): Integer;
 var
