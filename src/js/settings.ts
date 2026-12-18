@@ -134,16 +134,6 @@ export default class Settings {
               <span class="slider"></span>
             </label>
           </div>
-          <div class="settings-row">
-            <div>
-              <label>${t('settings.cliControl')}</label>
-              <div class="hint">${t('settings.cliControlHint')}</div>
-            </div>
-            <label class="toggle">
-              <input type="checkbox" id="cfg-cli" ${this.cliControl ? 'checked' : ''}>
-              <span class="slider"></span>
-            </label>
-          </div>
         </div>
 
         <div class="settings-page" data-page="appearance" ${tab !== 'appearance' ? 'style="display:none"' : ''}>
@@ -197,6 +187,16 @@ export default class Settings {
             </div>
             <label class="toggle">
               <input type="checkbox" id="cfg-hotreload" ${this.hotReload ? 'checked' : ''}>
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="settings-row">
+            <div>
+              <label>${t('settings.cliControl')}</label>
+              <div class="hint">${t('settings.cliControlHint')}</div>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="cfg-cli" ${this.cliControl ? 'checked' : ''}>
               <span class="slider"></span>
             </label>
           </div>

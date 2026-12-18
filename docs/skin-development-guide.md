@@ -1263,7 +1263,7 @@ driftlet.exe install D:\out\my-skin-1.0.0.dskin
 
 Three things to know:
 
-- **Write operations need the switch first**: Settings → General → "Allow command-line control of this Driftlet" (off by default). `status` / `list` need nothing.
+- **Write operations need the switch first**: Settings → Advanced → "Allow command-line control of this Driftlet" (off by default). `status` / `list` need nothing.
 - **`--json` gives machine-readable results** (`ok` / `data` / `error.code`). Error codes are stable, so branch on the code rather than parsing human text.
 - **After editing `skin.json` in the skin folder you still reinstall**: `install` takes the content from the `.dskin` package. Editing files inside the installed directory directly means bypassing the install path — fine while debugging, but before releasing run `driftlet.exe pack` once to verify.
 

@@ -375,7 +375,7 @@ pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
         log::warn!("cli: write op {} refused — control disabled", op.name());
         return Response::err(
             code::CONTROL_DISABLED,
-            "命令行控制未开启：在管理器「设置」里打开「允许命令行控制本机 Driftlet」",
+            "命令行控制未开启：在管理器「设置 → 高级」里打开「允许命令行控制本机 Driftlet」",
         );
     }
     dispatch(app, op, req.args)
