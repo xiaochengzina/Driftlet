@@ -23,7 +23,7 @@ const MIN_ZOOM_PCT = 50;      // MIN_ZOOM（0.5）
 const MAX_ZOOM_PCT = 200;     // MAX_ZOOM（2.0）
 const MIN_OPACITY_PCT = 10;   // MIN_OPACITY（0.1）
 import { t } from './i18n';
-import { esc, dispName, skinStatus, confirmDialog, bindHotkeyCapture, isFormElement, $, $$, $input, $button, buttonOf } from './dom';
+import { esc, dispName, skinStatus, confirmDialog, formDialog, bindHotkeyCapture, isFormElement, $, $$, $input, $button, buttonOf } from './dom';
 import type { FormElement, HotkeyBinding } from './dom';
 import type { ToastType } from './toast';
 import { SkinControls } from './skin-controls';
@@ -876,12 +876,46 @@ export default class SkinEditor {
         .then(() => this.showToast(t('app.folderOpened'), 'success'))
         .catch(err => this.showToast(String(err), 'error'));
     });
-    // 打包 .dskin：后端出保存对话框（默认 <id>-<version>.dskin），
-    // 取消返回 null 静默；成功 toast 落盘路径
+    // 打包 .dskin：先弹窗确认皮肤信息（名称/作者/版本可改，**只写进导出的包，
+    // 不动本机已安装的皮肤**），确定后才出系统保存框；任一步取消都静默返回。
+    // 只把真正改过的字段发给后端：原样回传会让包内 skin.json 被重新序列化
+    // （键序/缩进变化），而打包抽查是按逐文件哈希对拍的，不该有无谓 diff。
     $button('#btn-package', this.container)?.addEventListener('click', () => {
-      API.packageSkin(this.skinId)
-        .then(out => { if (out) this.showToast(t('editor.packagedTo', { path: out }), 'success'); })
-        .catch(err => this.showToast(String(err), 'error'));
+      const d = this.detail;
+      if (!d) return;
+      const base = {
+        nameZh: d.name_zh ?? '',
+        nameEn: d.name_en ?? '',
+        author: d.author ?? '',
+        version: d.version ?? '',
+      };
+      formDialog({
+        title: t('editor.packageTitle'),
+        hint: t('editor.packageHint'),
+        confirmText: t('editor.packageNext'),
+        fields: [
+          { key: 'id', label: t('editor.fieldId'), value: d.id, readonly: true },
+          { key: 'nameZh', label: t('editor.fieldNameZh'), value: base.nameZh },
+          { key: 'nameEn', label: t('editor.fieldNameEn'), value: base.nameEn },
+          { key: 'author', label: t('editor.fieldAuthor'), value: base.author },
+          { key: 'version', label: t('editor.fieldVersion'), value: base.version },
+        ],
+        onConfirm: async (v) => {
+          const changed: Record<string, string> = {};
+          for (const k of Object.keys(base) as (keyof typeof base)[]) {
+            if (v[k] !== undefined && v[k] !== base[k]) {
+              changed[k as string] = v[k];
+            }
+          }
+          try {
+            const out = await API.packageSkin(
+              this.skinId, Object.keys(changed).length ? changed : undefined);
+            if (out) this.showToast(t('editor.packagedTo', { path: out }), 'success');
+          } catch (err) {
+            this.showToast(String(err), 'error');
+          }
+        },
+      });
     });
     // 创建副本（皮肤多开，仅未加载时渲染此按钮）：后端克隆为新 id + 新名
     // 的独立皮肤并返回其 SkinInfo；成功后刷新列表并选中副本（配置页随

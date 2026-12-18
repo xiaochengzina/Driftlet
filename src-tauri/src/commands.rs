@@ -2118,10 +2118,11 @@ pub async fn package_skin(
             return Err(trf(lang.as_str(), Key::InvalidSkinId, &[v]));
         }
     }
-    let default_name = match version {
-        Some(v) => format!("{}-{}.dskin", id, v),
-        None => format!("{}.dskin", id),
-    };
+    let default_name = package::default_package_name(
+        id,
+        manifest.version.as_deref(),
+        overrides.version.as_deref(),
+    );
     let handle = app.clone();
     let filter_name = tr(&lang, Key::DskinFilterName);
     let dest = tauri::async_runtime::spawn_blocking(move || {

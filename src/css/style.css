@@ -2096,7 +2096,9 @@ body.hover-ok .range-slider::-webkit-slider-thumb:hover {
 .num-inputs input,
 .cfg-input,
 .cfg-select,
-.cfg-textarea {
+.cfg-textarea,
+/* 表单弹窗的输入框直接挂进同一组基样式，避免两处漂移 */
+.form-input {
   padding: 6px 8px;
   background: var(--bg-input);
   border: 1px solid var(--border);
@@ -2110,9 +2112,44 @@ body.hover-ok .range-slider::-webkit-slider-thumb:hover {
 .num-inputs input:focus,
 .cfg-input:focus,
 .cfg-select:focus,
-.cfg-textarea:focus {
+.cfg-textarea:focus,
+.form-input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ── 表单弹窗（dom.ts formDialog）────────────────────────────── */
+.form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.form-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* 只读行（如皮肤 id）：区别于可编辑框，但文字仍要读得清 */
+.form-input[readonly] {
+  background: var(--bg-surface-hover);
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+/* 中性说明文字——不能复用 .confirm-hint，那是红色错误位 */
+.form-note {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
 /* 摘掉全局 input:focus-visible 的 1.5px 外描边：.cfg-input/.cfg-select/

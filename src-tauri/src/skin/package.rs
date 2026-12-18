@@ -644,6 +644,24 @@ pub fn create_package(
     }
 }
 
+/// 导出包的默认文件名（GUI 保存框与 CLI 共用同一条规则）。
+/// `<id>-<version>.dskin`；版本优先取打包覆盖值，其次 manifest，都没有就退化成
+/// `<id>.dskin`。覆盖过 version 却不改文件名会出现"包内写 2.0.0、文件名叫 1.0.0"。
+pub fn default_package_name(
+    id: &str,
+    manifest_version: Option<&str>,
+    override_version: Option<&str>,
+) -> String {
+    let v = override_version
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| manifest_version.map(str::trim).filter(|s| !s.is_empty()));
+    match v {
+        Some(v) => format!("{}-{}.dskin", id, v),
+        None => format!("{}.dskin", id),
+    }
+}
+
 /// 比较版本号。按点分数字段逐段比较（"1.2.0" > "1.10"？否，按数值 10 > 2）。
 /// 无法解析时退化为字符串比较：相同 = Same，不同 = Newer（视为更新）。
 pub fn compare_versions(a: Option<&str>, b: Option<&str>) -> VersionRelation {
@@ -1245,6 +1263,27 @@ mod tests {
         assert_eq!(info.id, "my-skin");
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&skins);
+    }
+
+    #[test]
+    fn default_package_name_prefers_override_version() {
+        // manifest 是 1.0.0、弹窗里改成 2.0.0 → 文件名必须跟 2.0.0
+        assert_eq!(
+            default_package_name("my-skin", Some("1.0.0"), Some("2.0.0")),
+            "my-skin-2.0.0.dskin"
+        );
+        // 没覆盖 → 用 manifest
+        assert_eq!(
+            default_package_name("my-skin", Some("1.0.0"), None),
+            "my-skin-1.0.0.dskin"
+        );
+        // 覆盖是空白串 → 视为没给，仍回退 manifest
+        assert_eq!(
+            default_package_name("my-skin", Some("1.0.0"), Some("   ")),
+            "my-skin-1.0.0.dskin"
+        );
+        // 两处都没有 → 退化
+        assert_eq!(default_package_name("my-skin", None, None), "my-skin.dskin");
     }
 
     #[test]

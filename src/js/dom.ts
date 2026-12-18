@@ -311,3 +311,98 @@ export function confirmDialog({ title, bodyHtml, hint, confirmText, danger = fal
   };
   cancelBtn.focus();
 }
+
+/** 表单弹窗字段（见 formDialog） */
+export interface FormField {
+  key: string;
+  label: string;
+  value?: string | null;
+  placeholder?: string;
+  /** 只读展示（如皮肤 id）：看得见、不参与提交值 */
+  readonly?: boolean;
+}
+
+export interface FormOpts {
+  title: string;
+  fields: FormField[];
+  /** 表单下方的小字说明（如"只影响导出的包"） */
+  hint?: string;
+  confirmText?: string;
+  /** 点确定时拿到可编辑字段的当前值；弹窗已先关闭 */
+  onConfirm: (values: Record<string, string>) => void | Promise<void>;
+  onCancel?: () => void;
+}
+
+/**
+ * 表单弹窗工厂（与 confirmDialog 同一套浮层纪律：Esc 关、点遮罩关、
+ * 取按钮必须限定在本浮层内——页面上可同时存在别的带 .confirm-btn 的浮层）。
+ * 与 confirmDialog 的差别只在：正文是输入框而不是一句话，且初始焦点落
+ * 第一个可编辑输入框（填表场景里"取消"不是默认动作），Enter 直接提交。
+ * 字段文本一律在本函数内 esc/escAttr，调用方不再拼 HTML。
+ */
+export function formDialog({ title, fields, hint, confirmText, onConfirm, onCancel }: FormOpts): void {
+  const rows = fields.map(f => `
+      <label class="form-field">
+        <span class="form-label">${esc(f.label)}</span>
+        <input class="form-input" data-fkey="${escAttr(f.key)}" type="text"
+          value="${escAttr(f.value ?? '')}"
+          ${f.placeholder ? `placeholder="${escAttr(f.placeholder)}"` : ''}
+          ${f.readonly ? 'readonly' : ''}>
+      </label>`).join('');
+
+  const overlay = document.createElement('div');
+  overlay.className = 'confirm-overlay';
+  overlay.innerHTML = `
+    <div class="confirm-dialog wide form-dialog" role="dialog" aria-modal="true"
+        aria-label="${escAttr(title)}">
+      <h3>${esc(title)}</h3>
+      ${hint ? `<p class="form-note">${esc(hint)}</p>` : ''}
+      <div class="form-fields">${rows}</div>
+      <div class="confirm-buttons">
+        <button class="confirm-btn cancel">${esc(t('common.cancel'))}</button>
+        <button class="confirm-btn primary">${esc(confirmText ?? t('common.save'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  function close() {
+    unbindEsc();
+    overlay.remove();
+    onCancel?.();
+  }
+
+  function submit() {
+    unbindEsc();
+    overlay.remove();
+    const values: Record<string, string> = {};
+    for (const el of $$('.form-input', overlay)) {
+      const key = el.getAttribute('data-fkey');
+      if (!key || el.hasAttribute('readonly')) continue;
+      values[key] = (el as HTMLInputElement).value;
+    }
+    void onConfirm(values);
+  }
+
+  const unbindEsc = bindEsc(close);
+  closeOnMaskClick(overlay, close);
+  const cancelBtn = $button('.confirm-btn.cancel', overlay);
+  cancelBtn.onclick = close;
+  $button('.confirm-btn:not(.cancel)', overlay).onclick = submit;
+
+  // Enter = 提交（表单弹窗的常规预期）；只读框里回车同样提交
+  overlay.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submit();
+    }
+  });
+
+  const first = $$('.form-input', overlay).find(el => !el.hasAttribute('readonly')) as
+    HTMLInputElement | undefined;
+  if (first) {
+    first.focus();
+    first.select();
+  } else {
+    cancelBtn.focus();
+  }
+}
