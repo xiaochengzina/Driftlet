@@ -413,7 +413,7 @@ export default class SkinList {
       this.confirmDeleteGroupAll(gid);
     });
     for (const act of BATCH_ACTIONS) {
-      menu.querySelector(`[data-act="${act}"]`).addEventListener('click', () => {
+      $button(`[data-act="${act}"]`, menu)?.addEventListener('click', () => {
         this.closeGroupMenu();
         this._batchGroupAction(gid, act);
       });

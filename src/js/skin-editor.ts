@@ -336,26 +336,25 @@ export default class SkinEditor {
   // (focus protection, same idiom as _updatePositionDisplay).
   _syncWindowControl(key: string, value: unknown): void {
     const cfg = this.detail.config;
-    const q = <T extends Element>(sel: string) => this.container.querySelector<T>(sel);
     const unfocused = (el: Element | null): el is FormElement => !!el && isFormElement(el) && document.activeElement !== el;
-    const setCheck = (sel: string, on: unknown) => { const el = q<HTMLInputElement>(sel); if (el) el.checked = !!on; };
+    const setCheck = (sel: string, on: unknown) => { const el = $input(sel, this.container); if (el) el.checked = !!on; };
     switch (key) {
       case 'opacity': {
         const num = Number(value);
         cfg.opacity = num;
         const pct = Math.round(num * 100);
-        const slider = q<HTMLInputElement>('#cfg-opacity');
+        const slider = $input('#cfg-opacity', this.container);
         if (unfocused(slider)) slider.value = String(pct);
-        const label = q('#opacity-val');
+        const label = $('#opacity-val', this.container);
         if (label) label.textContent = pct + '%';
         break;
       }
       case 'placement': {
         cfg.always_on_top = value === 'top';
         cfg.on_desktop = value === 'desktop';
-        const top = q('#cfg-place-top');
+        const top = $('#cfg-place-top', this.container);
         if (top) top.classList.toggle('active', value === 'top');
-        const desk = q('#cfg-place-desktop');
+        const desk = $('#cfg-place-desktop', this.container);
         if (desk) desk.classList.toggle('active', value === 'desktop');
         break;
       }
@@ -375,9 +374,9 @@ export default class SkinEditor {
         const num = Number(value);
         cfg.zoom = num;
         const pct = Math.round(num * 100);
-        const slider = q<HTMLInputElement>('#cfg-zoom');
+        const slider = $input('#cfg-zoom', this.container);
         if (unfocused(slider)) slider.value = String(pct);
-        const label = q('#zoom-val');
+        const label = $('#zoom-val', this.container);
         if (label) label.textContent = pct + '%';
         break;
       }
@@ -386,14 +385,14 @@ export default class SkinEditor {
         cfg.edge_snap = on;
         setCheck('#cfg-edgesnap', value);
         // 间距输入框的可用态跟随开关（与渲染期口径一致：未加载或关 = 禁用）
-        const gap = q<HTMLInputElement>('#cfg-snapgap');
+        const gap = $input('#cfg-snapgap', this.container);
         if (gap) gap.disabled = !this.detail.loaded || !on;
         break;
       }
       case 'snap_gap': {
         const num = Number(value);
         cfg.snap_gap = num;
-        const el = q<HTMLInputElement>('#cfg-snapgap');
+        const el = $input('#cfg-snapgap', this.container);
         if (unfocused(el)) el.value = String(num);
         break;
       }
@@ -1434,7 +1433,10 @@ export default class SkinEditor {
   }
 
   bindToggle(id: string, onChange: (checked: boolean) => void): void {
-    this.container.querySelector('#' + id)?.addEventListener('change', function (this: HTMLInputElement) {
+    // 调用点传入的 id 全是 <input type=checkbox> 开关（cfg-locked /
+    // cfg-clickthrough / cfg-resizable / cfg-edgesnap），故按 $input 取；
+    // 处理器用 this 而非箭头函数，保持「绑在元素自身」的语义
+    $input('#' + id, this.container)?.addEventListener('change', function (this: HTMLInputElement) {
       onChange(this.checked);
     });
   }

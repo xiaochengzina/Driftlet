@@ -2,7 +2,7 @@
 //
 // 注意：这里**刻意不覆盖** Document.querySelector——lib.dom 的该方法是泛型签名，
 // 接口合并只会多出一个重载、仍优先命中泛型那条，覆盖无效。DOM 取值的类型化统一走
-// dom.ts 的 $/$$/$input/$select/$button/$text 与 targetOf/elOf 一族。
+// dom.ts 的 $/$$/$input/$select/$button 与 targetOf/elOf 一族。
 
 /**
  * 管理器主实例挂在 window 上的最小契约。只声明跨模块真正用到的成员——

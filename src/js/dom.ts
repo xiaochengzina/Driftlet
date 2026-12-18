@@ -23,7 +23,7 @@ export function $$(sel: string, root: ParentNode = document): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(sel));
 }
 
-// 下面四个按「元素种类」取值，避免每个调用点写 `as HTMLInputElement`
+// 下面三个按「元素种类」取值，避免每个调用点写 `as HTMLInputElement`
 // 断言：.value/.checked 只在 HTMLInputElement 上，.disabled 在按钮上而非
 // 泛型 HTMLElement——用错了类型等于把真问题盖住，所以宁可多几个具名助手。
 
@@ -37,10 +37,6 @@ export function $select(sel: string, root: ParentNode = document): HTMLSelectEle
 
 export function $button(sel: string, root: ParentNode = document): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>(sel);
-}
-
-export function $text(sel: string, root: ParentNode = document): HTMLTextAreaElement | null {
-  return root.querySelector<HTMLTextAreaElement>(sel);
 }
 
 // 事件对象上的 target/currentTarget 静态类型是 EventTarget|null，取 .value/.checked/
