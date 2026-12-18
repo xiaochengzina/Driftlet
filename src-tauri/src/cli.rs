@@ -313,13 +313,49 @@ fn run(args: &[String]) -> i32 {
 
 // ── 控制面客户端 ──────────────────────────────────────────────────────
 
+/// 首参是文件路径的 op。
+const PATH_ARG_OPS: &[&str] = &["install", "backup-export", "backup-import"];
+
+/// 把相对路径按**命令行自己的**工作目录展开成绝对路径。
+/// 服务端进程的 CWD 与用户 shell 的不是同一个（装机后通常是 exe 目录），
+/// 相对路径原样送过去会落到意想不到的位置——实测 `backup-export tmp\x.zip`
+/// 报「备份目标所在目录不存在」。
+fn absolutize_first_arg(op: &str, args: Vec<String>) -> Vec<String> {
+    if !PATH_ARG_OPS.contains(&op) {
+        return args;
+    }
+    let mut args = args;
+    if let Some(first) = args.first_mut() {
+        let p = std::path::Path::new(first);
+        if !p.is_absolute() {
+            if let Ok(cwd) = std::env::current_dir() {
+                let joined = cwd.join(p).display().to_string();
+                // 用户可能用 / 分隔，直接拼会出 "D:\repo\tmp/x.zip" 这种混合
+                // 分隔符——机器可读输出里路径口径要统一
+                *first = if cfg!(windows) {
+                    joined.replace('/', "\\")
+                } else {
+                    joined
+                };
+            }
+        }
+    }
+    args
+}
+
 /// 向运行中的实例发一条命令。退出码：0 成功，1 失败（含被拒绝），
 /// 错误同时给出稳定 code，agent 不必解析人读文本。
 fn control(op: &str, rest: &[String]) -> i32 {
     use std::io::{Read, Write};
     attach_console();
     let json_out = rest.iter().any(|a| a == "--json");
-    let args: Vec<&String> = rest.iter().filter(|a| a.as_str() != "--json").collect();
+    let args: Vec<String> = absolutize_first_arg(
+        op,
+        rest.iter()
+            .filter(|a| a.as_str() != "--json")
+            .cloned()
+            .collect(),
+    );
 
     let report = |code: &str, msg: &str| -> i32 {
         if json_out {
@@ -340,7 +376,7 @@ fn control(op: &str, rest: &[String]) -> i32 {
         "v": crate::cli_proto::PROTOCOL_VERSION,
         "token": token,
         "op": op,
-        "args": args.iter().map(|s| serde_json::Value::String(s.to_string())).collect::<Vec<_>>(),
+        "args": args.iter().map(|s| serde_json::Value::String(s.clone())).collect::<Vec<_>>(),
     });
 
     let pipe = crate::cli_proto::pipe_name();
@@ -431,5 +467,34 @@ fn pretty(v: &serde_json::Value) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::absolutize_first_arg;
+
+    /// 路径参数按客户端 CWD 展开：服务端进程的 CWD 不是用户 shell 的。
+    #[test]
+    fn path_ops_get_absolute_first_arg() {
+        let out = absolutize_first_arg("backup-export", vec![r"a\b.zip".into(), "x".into()]);
+        let p = std::path::Path::new(&out[0]);
+        assert!(p.is_absolute(), "relative path stayed relative: {}", out[0]);
+        assert!(p.to_string_lossy().ends_with(r"a\b.zip"));
+        // 只有首参是路径，其余原样
+        assert_eq!(out[1], "x");
+
+        // / 分隔的相对路径也展开成当前平台的单一分隔符，不出混合串
+        let mixed = absolutize_first_arg("backup-import", vec!["tmp/a.zip".into()]);
+        assert!(std::path::Path::new(&mixed[0]).is_absolute());
+        if cfg!(windows) {
+            assert!(!mixed[0].contains('/'), "mixed separators: {}", mixed[0]);
+        }
+
+        let already = absolutize_first_arg("install", vec![r"C:\x.dskin".into()]);
+        assert_eq!(already[0], r"C:\x.dskin");
+
+        let other = absolutize_first_arg("set-setting", vec![r"a\b".into()]);
+        assert_eq!(other[0], r"a\b", "非路径 op 不得改写参数");
     }
 }

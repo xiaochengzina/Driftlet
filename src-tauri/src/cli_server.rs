@@ -176,12 +176,19 @@ fn serve_loop(_app: AppHandle, _token: String) {}
 
 // ── 撤销栈 ──────────────────────────────────────────────────────────
 
-/// 一条可撤销动作的逆操作。只做**可靠**的逆：load 与 unload 互为逆操作；
-/// install / remove / backup-import 涉及用户文件与整体状态，明确不提供撤销。
+/// 一条可撤销动作的逆操作。只做**可靠**的逆：load 与 unload 互为逆操作，
+/// set-setting 记覆盖前的旧值（原本没有覆盖项就删回清单默认）；
+/// remove / backup-import 涉及用户文件与整体状态，明确不提供撤销。
 #[derive(Debug, Clone)]
 pub enum Inverse {
     LoadSkin(String),
     UnloadSkin(String),
+    SetSetting {
+        skin: String,
+        key: String,
+        /// None = 改动前该项没有覆盖值，撤销即删掉覆盖回到清单默认
+        prev: Option<serde_json::Value>,
+    },
 }
 
 /// 撤销栈只在进程内有效（应用重启即清空）：CLI 的写操作是即时可见的桌面变化，
@@ -225,19 +232,26 @@ pub async fn undo_action(app: &tauri::AppHandle, id: u64) -> Result<String, Stri
         }
     };
     let lang = app.state::<crate::AppState>().lang();
-    let (key, sid, res) = match inv {
-        Inverse::LoadSkin(sid) => (
-            crate::i18n::Key::CliUndoLoaded,
-            sid.clone(),
-            crate::commands::load_skin_guarded(app.clone(), sid).await,
-        ),
-        Inverse::UnloadSkin(sid) => (
-            crate::i18n::Key::CliUndoUnloaded,
-            sid.clone(),
-            crate::commands::unload_skin_guarded(app.clone(), sid).await,
-        ),
+    let res = match inv {
+        Inverse::LoadSkin(sid) => crate::commands::load_skin_guarded(app.clone(), sid.clone())
+            .await
+            .map(|_| crate::i18n::trf(&lang, crate::i18n::Key::CliUndoLoaded, &[&sid])),
+        Inverse::UnloadSkin(sid) => crate::commands::unload_skin_guarded(app.clone(), sid.clone())
+            .await
+            .map(|_| crate::i18n::trf(&lang, crate::i18n::Key::CliUndoUnloaded, &[&sid])),
+        Inverse::SetSetting { skin, key, prev } => {
+            let label = crate::i18n::trf(&lang, crate::i18n::Key::CliUndoSetting, &[&skin, &key]);
+            let r = match prev {
+                Some(v) => {
+                    crate::commands::write_skin_custom_setting(app, skin.clone(), key.clone(), v)
+                        .map(|_| ())
+                }
+                None => crate::commands::clear_skin_custom_setting_impl(app, skin, key),
+            };
+            r.map(|_| label)
+        }
     };
-    res.map(|_| crate::i18n::trf(&lang, key, &[&sid]))
+    res
 }
 
 /// 审计日志用的参数摘要：只暴露条数与每项长度，不落用户路径原文。
@@ -313,8 +327,10 @@ fn control_enabled(app: &AppHandle) -> bool {
 fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
     match op {
         Op::Status => status(app, args),
-        Op::List => list(app),
+        Op::List => list(app, args),
         Op::Load | Op::Unload => skin_toggle(app, op, args),
+        Op::SetSetting => set_setting(app, args),
+        Op::BackupExport => backup_export(app, args),
         Op::Undo => undo(app, args),
         // 其余写 op 需要先把对应命令拆出可复用的 guarded 入口，后续笔次接；
         // 这里给明确错误而不是静默成功
@@ -325,13 +341,60 @@ fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
     }
 }
 
-/// `list`：皮肤清单（id / 名称 / 版本 / 是否已加载）。
-fn list(app: &AppHandle) -> Response {
+/// `list [skin-id]`：不带参数 = 皮肤清单（id / 名称 / 版本 / 是否已加载）；
+/// 带 id = 该皮肤的设置项 schema 与有效值。agent 调 `set-setting` 前要靠
+/// 后者发现 key、类型与取值范围，否则只能靠猜。
+fn list(app: &AppHandle, args: serde_json::Value) -> Response {
     use tauri::Manager;
     let state = app.state::<crate::AppState>();
     let loaded: Vec<String> = state.registry.loaded_ids();
     let lang = state.lang();
     let scanned = crate::skin::loader::scan_skins_directory(&state.skins_dir);
+    let want = args
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str());
+
+    if let Some(sid) = want {
+        let Some(skin) = scanned.iter().find(|s| s.id == sid) else {
+            return Response::err(code::BAD_REQUEST, format!("没有皮肤 '{}'", sid));
+        };
+        let overrides = crate::skin::settings::load_skin_settings(&skin.directory);
+        let mut effective =
+            crate::skin::loader::effective_settings(&skin.manifest, Some(&overrides));
+        // password 类设置的值不外传：list 是只读 op、不受控制面开关限制，
+        // 把它放进随时可读的端点等于多一条明文出口（磁盘上同用户本可读，
+        // 但没必要替主动查询再聚合一次）
+        for d in &skin.manifest.settings {
+            if matches!(d.kind, crate::skin::types::SkinSettingKind::Password)
+                && effective.contains_key(&d.key)
+            {
+                effective.insert(d.key.clone(), serde_json::Value::String("••••••".into()));
+            }
+        }
+        let schema: Vec<serde_json::Value> = skin
+            .manifest
+            .settings
+            .iter()
+            .map(|d| {
+                serde_json::json!({
+                    "key": d.key,
+                    "type": d.kind,
+                    "default": d.default,
+                    "min": d.min,
+                    "max": d.max,
+                    "options": d.options.iter().map(|o| o.value.clone()).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        return Response::ok(serde_json::json!({
+            "id": skin.id,
+            "loaded": loaded.contains(&skin.id),
+            "settings": schema,
+            "values": effective,
+        }));
+    }
+
     let infos = crate::skin::loader::build_skin_info_list(&scanned, &loaded, &[]);
     let items: Vec<serde_json::Value> = infos
         .iter()
@@ -352,7 +415,6 @@ fn list(app: &AppHandle) -> Response {
 /// 状态没变时两个 impl 各自返回 Err（皮肤已加载 / 未加载），所以成功即代表
 /// 桌面真的变了，一律压撤销项。
 fn skin_toggle(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
-    use tauri::Emitter;
     let Some(sid) = args
         .as_array()
         .and_then(|a| a.first())
@@ -379,16 +441,105 @@ fn skin_toggle(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
             } else {
                 Inverse::LoadSkin(sid.to_string())
             }));
-            let _ = app.emit(
-                "cli-action",
-                serde_json::json!({ "op": op.name(), "target": sid, "undoId": undo_id }),
-            );
-            Response::ok(serde_json::json!({
-                "op": op.name(),
-                "target": sid,
-                "undoId": undo_id,
-            }))
+            ok_action(app, op, sid, undo_id)
         }
+        Err(e) => Response::err(code::EXEC_FAILED, e),
+    }
+}
+
+/// 写操作成功后的统一出口：通知管理器（可撤销时给「撤销」按钮）+ 组装响应。
+fn ok_action(app: &AppHandle, op: Op, target: &str, undo_id: Option<u64>) -> Response {
+    use tauri::Emitter;
+    let _ = app.emit(
+        "cli-action",
+        serde_json::json!({ "op": op.name(), "target": target, "undoId": undo_id }),
+    );
+    Response::ok(serde_json::json!({
+        "op": op.name(),
+        "target": target,
+        "undoId": undo_id,
+    }))
+}
+
+/// 命令行原文 → 候选值（按顺序试）。先按 JSON 解析；解析不出就整段当文本；
+/// 解析成非文本但被类型校验拒绝时（文本设置项的值写成 `123`）再退一次文本。
+/// 刻意不去枚举「哪些 type 是字符串类」——那份知识只在 validate_custom_setting
+/// 里有一份，抄第二份就会漂移。
+fn value_candidates(raw: &str) -> Vec<serde_json::Value> {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(v @ serde_json::Value::String(_)) => vec![v],
+        Ok(v) => vec![v, serde_json::Value::String(raw.to_string())],
+        Err(_) => vec![serde_json::Value::String(raw.to_string())],
+    }
+}
+
+/// `set-setting <skin-id> <key> <value>`：写皮肤设置覆盖项。
+/// 撤销项记改动前的覆盖值；原本没有覆盖项时撤销 = 删回清单默认。
+fn set_setting(app: &AppHandle, args: serde_json::Value) -> Response {
+    let Some(list) = args.as_array().filter(|a| a.len() >= 3) else {
+        return Response::err(
+            code::BAD_REQUEST,
+            "set-setting 需要三个参数：<皮肤 id> <设置 key> <值>",
+        );
+    };
+    let (Some(sid), Some(key)) = (list[0].as_str(), list[1].as_str()) else {
+        return Response::err(code::BAD_REQUEST, "皮肤 id 与设置 key 必须是字符串");
+    };
+    let Some(raw) = list[2].as_str() else {
+        return Response::err(code::BAD_REQUEST, "值请以字符串参数给出");
+    };
+    // 每个候选各自试；失败时保留**最后**一次的报错——它对应更宽松的文本解释，
+    // 对用户更有指示性（"需要数字" 比 "需要字符串" 更接近真实原因）
+    let mut last_err = String::new();
+    for cand in value_candidates(raw) {
+        match crate::commands::write_skin_custom_setting(
+            app,
+            sid.to_string(),
+            key.to_string(),
+            cand,
+        ) {
+            Ok(prev) => {
+                let target = format!("{}:{}", sid, key);
+                let undo_id = Some(push_undo(Inverse::SetSetting {
+                    skin: sid.to_string(),
+                    key: key.to_string(),
+                    prev,
+                }));
+                return ok_action(app, Op::SetSetting, &target, undo_id);
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    Response::err(code::EXEC_FAILED, last_err)
+}
+
+/// `backup-export <目标 .zip 路径>`：把 config + skins 打成备份包写到指定路径。
+/// 不提供撤销——它只在磁盘上新建一个文件，删它属于用户自己的文件管理。
+fn backup_export(app: &AppHandle, args: serde_json::Value) -> Response {
+    let Some(dest) = args
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+    else {
+        return Response::err(code::BAD_REQUEST, "backup-export 需要目标 zip 路径");
+    };
+    let path = std::path::Path::new(dest);
+    // 只挡明显的误用：扩展名与父目录存在。路径本身由用户自己给，
+    // 控制面开关开着他就要能导出到任意可写位置。
+    if path
+        .extension()
+        .map(|e| !e.eq_ignore_ascii_case("zip"))
+        .unwrap_or(true)
+    {
+        return Response::err(code::BAD_REQUEST, "备份目标必须是 .zip 文件");
+    }
+    if !path.parent().is_some_and(|p| p.exists()) {
+        return Response::err(code::BAD_REQUEST, "备份目标所在目录不存在");
+    }
+    let res =
+        tauri::async_runtime::block_on(crate::commands::export_backup_to(app, dest.to_string()));
+    match res {
+        Ok(()) => ok_action(app, Op::BackupExport, dest, None),
         Err(e) => Response::err(code::EXEC_FAILED, e),
     }
 }
@@ -504,5 +655,32 @@ mod tests {
         assert_eq!(first_u64(&json!(["x"])), None);
         assert_eq!(first_u64(&json!(["-1"])), None);
         assert_eq!(first_u64(&serde_json::Value::Null), None);
+    }
+
+    /// 设置值原文的候选解释顺序。
+    #[test]
+    fn value_candidates_prefer_json_then_text() {
+        use serde_json::Value;
+        // 数字/布尔/数组：先按 JSON 试，再退化成整段文本
+        assert_eq!(
+            value_candidates("24"),
+            vec![Value::from(24), Value::from("24")]
+        );
+        assert_eq!(
+            value_candidates("true"),
+            vec![Value::from(true), Value::from("true")]
+        );
+        assert_eq!(
+            value_candidates(r#"["a","b"]"#),
+            vec![
+                serde_json::from_str::<Value>(r#"["a","b"]"#).unwrap(),
+                Value::from(r#"["a","b"]"#)
+            ]
+        );
+        // 带引号的字符串：JSON 已是文本，不再产生第二个候选
+        assert_eq!(value_candidates(r#""red""#), vec![Value::from("red")]);
+        // 裸词：只能当文本
+        assert_eq!(value_candidates("red"), vec![Value::from("red")]);
+        assert_eq!(value_candidates(""), vec![Value::from("")]);
     }
 }

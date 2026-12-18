@@ -1108,6 +1108,18 @@ pub fn set_skin_custom_setting(
     value: serde_json::Value,
 ) -> Result<(), String> {
     require_manager(&window)?;
+    write_skin_custom_setting(&app, skin_id, key, value).map(|_| ())
+}
+
+/// set_skin_custom_setting 的进程内实现（CLI 控制面走这条，不经过 IPC）。
+/// 返回该 key **被覆盖前**的值：None 表示原先没有覆盖项（回到清单默认），
+/// CLI 的撤销栈据此决定逆操作是「写回旧值」还是「删掉覆盖项」。
+pub(crate) fn write_skin_custom_setting(
+    app: &AppHandle,
+    skin_id: String,
+    key: String,
+    value: serde_json::Value,
+) -> Result<Option<serde_json::Value>, String> {
     let state = app.state::<AppState>();
     let lang = state.lang();
     let skins = loader::scan_skins_directory(&state.skins_dir);
@@ -1129,6 +1141,7 @@ pub fn set_skin_custom_setting(
         })?;
 
     let value = validate_custom_setting(def, &value, &lang)?;
+    let skin_dir = skin.directory.clone();
 
     // 覆盖值写进皮肤文件夹的 settings.json，不再触碰全局 config。
     // 持锁覆盖 load→save 全程：settings.json 有两个写入方（管理器与皮肤
@@ -1137,28 +1150,83 @@ pub fn set_skin_custom_setting(
         .settings_lock
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let mut overrides = settings::load_skin_settings(&skin.directory);
+    let mut overrides = settings::load_skin_settings(&skin_dir);
+    let prev = overrides.get(&key).cloned();
     overrides.insert(key.clone(), value.clone());
-    settings::save_skin_settings(&skin.directory, &overrides)
+    settings::save_skin_settings(&skin_dir, &overrides)
         .map_err(|e| trf(&lang, Key::ConfigSaveFailed, &[&e.to_string()]))?;
     drop(_guard);
     // 只记 key 不记 value：够用且不会把 password 类设置值写进日志
     log::info!("Skin setting changed: {} key={}", skin_id, key);
 
-    // Push to the live window so the skin can apply the change without a
-    // reload: update the baked __DESK_PP__.settings and notify listeners.
-    if let Some(window) = state.registry.get(&skin_id) {
-        let key_json = serde_json::to_string(&key).map_err(|e| e.to_string())?;
-        let val_json = serde_json::to_string(&value).map_err(|e| e.to_string())?;
-        let script = format!(
-            "(function(){{var k={key},v={val};var b=window.__DESK_PP__;if(b){{b.settings=b.settings||{{}};b.settings[k]=v;}}document.dispatchEvent(new CustomEvent('desk-setting-changed',{{detail:{{key:k,value:v}}}}));}})();",
-            key = key_json,
-            val = val_json
-        );
-        let _ = window.eval(&script);
-    }
+    push_skin_setting(&state, &skin_id, &key, &value);
+    Ok(prev)
+}
 
+/// 清除某项的覆盖值，回到 skin.json 声明的默认（CLI 撤销「原先没有覆盖项」
+/// 的那一步）。与 set 一样持 settings_lock，并推给活窗口生效。
+pub(crate) fn clear_skin_custom_setting_impl(
+    app: &AppHandle,
+    skin_id: String,
+    key: String,
+) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let lang = state.lang();
+    let skins = loader::scan_skins_directory(&state.skins_dir);
+    let skin = skins
+        .iter()
+        .find(|s| s.id == skin_id)
+        .ok_or_else(|| trf(&lang, Key::SkinNotFound, &[skin_id.as_str()]))?;
+    if !skin.manifest.settings.iter().any(|d| d.key == key) {
+        return Err(trf(
+            &lang,
+            Key::SkinHasNoSetting,
+            &[skin_id.as_str(), key.as_str()],
+        ));
+    }
+    let skin_dir = skin.directory.clone();
+    let manifest = &skin.manifest;
+
+    let _guard = state
+        .settings_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut overrides = settings::load_skin_settings(&skin_dir);
+    overrides.remove(&key);
+    settings::save_skin_settings(&skin_dir, &overrides)
+        .map_err(|e| trf(&lang, Key::ConfigSaveFailed, &[&e.to_string()]))?;
+    // 推给窗口的必须是「删掉覆盖项之后」的有效值，即清单默认值
+    let effective = loader::effective_settings(manifest, Some(&overrides));
+    let value = effective
+        .get(&key)
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    drop(_guard);
+    log::info!("Skin setting cleared: {} key={}", skin_id, key);
+
+    push_skin_setting(&state, &skin_id, &key, &value);
     Ok(())
+}
+
+/// 把新值推给活窗口，让它不重载就生效：改写烘焙的 __DESK_PP__.settings
+/// 并派发 desk-setting-changed。key/value 一律经 serde 序列化成 JSON 字面量
+/// 再拼进脚本，不拼接原文（防注入）。未加载的皮肤没有窗口，跳过即可。
+fn push_skin_setting(state: &AppState, skin_id: &str, key: &str, value: &serde_json::Value) {
+    let Some(window) = state.registry.get(skin_id) else {
+        return;
+    };
+    let Ok(key_json) = serde_json::to_string(key) else {
+        return;
+    };
+    let Ok(val_json) = serde_json::to_string(value) else {
+        return;
+    };
+    let script = format!(
+        "(function(){{var k={key},v={val};var b=window.__DESK_PP__;if(b){{b.settings=b.settings||{{}};b.settings[k]=v;}}document.dispatchEvent(new CustomEvent('desk-setting-changed',{{detail:{{key:k,value:v}}}}));}})();",
+        key = key_json,
+        val = val_json
+    );
+    let _ = window.eval(&script);
 }
 
 /// Validate / coerce a custom setting value against its declared kind.
@@ -2180,8 +2248,15 @@ pub async fn export_config(
     .await
     .map_err(|e| trf(&lang, Key::DialogError, &[&e.to_string()]))?;
     let Some(dest) = dest else { return Ok(None) };
-    // install_lock 在异步上下文获取，guard 留在本帧持有到导出完成（tokio
-    // guard 是 Send，可跨 await）；重 IO 挪 spawn_blocking
+    export_backup_to(&app, dest.clone()).await?;
+    Ok(Some(dest))
+}
+
+/// 备份导出的共用尾部（管理器的 export_config 与 CLI 的 backup-export 同一条路）。
+/// install_lock 在异步上下文获取，guard 留在本帧持有到导出完成（tokio
+/// guard 是 Send，可跨 await）；重 IO 挪 spawn_blocking。
+pub(crate) async fn export_backup_to(app: &AppHandle, dest: String) -> Result<(), String> {
+    let lang = app.state::<AppState>().lang();
     let state = app.state::<AppState>();
     let _install_guard = state.install_lock.lock().await;
     let (config_dir, skins_dir, lang2) = {
@@ -2198,7 +2273,7 @@ pub async fn export_config(
     })
     .await
     .map_err(|e| trf(&lang, Key::TaskFailed, &[&e.to_string()]))??;
-    Ok(Some(dest))
+    Ok(())
 }
 
 /// 导入布局备份第一步：选包 + 解包校验 + 返回包内皮肤清单与权限声明
@@ -4447,6 +4522,9 @@ mod tests {
     /// 漏发 = 右键菜单/皮肤自控改了窗口属性而打开中的管理器面板不知情。
     /// 与 policy.rs 闸门完备性测试同思路（源码段扫描）：marker 写成拼装串，
     /// 避免本测试自身的字符串字面量被误扫。
+    /// 注：`pub(crate) fn set_skin_*` 这个前缀**只留给窗口属性写路径**——
+    /// 皮肤设置的写路径叫 write_/clear_skin_custom_setting，否则会被这里当成
+    /// 窗口属性 setter 要求广播（1.3.0 加 CLI set-setting 时踩过）。
     #[test]
     fn window_config_setters_all_broadcast() {
         let src = include_str!("commands.rs");
