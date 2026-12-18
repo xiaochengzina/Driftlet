@@ -161,6 +161,10 @@ Name: "zh"; MessagesFile: "inno\ChineseSimplified.isl"; LicenseFile: "installer-
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+; 开机启动 = NSIS 自定义②（完成页那个默认勾选的复选框）。Inno 的完成页只渲染
+; [Run] 的 postinstall 复选框，没有原生自定义项，所以这条落在「选择附加任务」页，
+; 语义与默认态一致、位置不同。默认勾选是 Inno 的缺省（不写 unchecked 即勾选）。
+Name: "autostart"; Description: "{cm:TaskAutostart}"
 
 [CustomMessages]
 ; [Code] 里给用户的文案（Inno 没有 NSIS 的 DetailPrint，进度只进 /LOG；
@@ -173,6 +177,10 @@ en.Wv2FailNew=Microsoft Edge WebView2 could not be installed. Driftlet needs it 
 zh.Wv2FailNew=无法安装 Microsoft Edge WebView2。Driftlet 需要它才能运行，安装已停止。请先自行安装运行时，再重新运行本安装程序。
 en.Wv2FailOld=Microsoft Edge WebView2 is still older than the required version
 zh.Wv2FailOld=Microsoft Edge WebView2 仍低于要求的版本
+; 措辞直接沿用 NSIS 的 LangString autostart，两种语言一字未改，
+; 老用户升级后看到的是同一条勾选
+en.TaskAutostart=Launch at login
+zh.TaskAutostart=开机自启动
 
 [Files]
 Source: "{#ReleaseExe}"; DestDir: "{app}"; Flags: ignoreversion
@@ -209,6 +217,19 @@ Root: HKA; Subkey: "Software\Classes\.dskin"; ValueType: string; ValueName: ""; 
 Root: HKA; Subkey: "Software\Classes\Driftlet Skin Package"; ValueType: string; ValueName: ""; ValueData: "Driftlet Skin Package"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Driftlet Skin Package\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\dskin.ico"
 Root: HKA; Subkey: "Software\Classes\Driftlet Skin Package\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\driftlet.exe"" ""%1"""
+
+; 开机启动（tasks: autostart）。逐条对齐 installer.nsi 的 FinishPageLeave：
+;   · 值名 "driftlet" = tauri-plugin-autostart 的默认 app name（crate 名），
+;     注册表值名不区分大小写，所以应用内开关与本处写删是同一个值。
+;   · 数据带引号的 exe 路径，与 auto-launch::enable() 写出来的形状一致。
+;   · 同时写 StartupApproved\Run 的"已启用"二进制：任务管理器「启动」页和应用内
+;     is_enabled() 都读它，缺了会显示成"未启动"、设置页也会显示成关。
+;   · uninsdeletevalue 对应 NSIS 卸载段（非更新时）删 Run + StartupApproved 两条，
+;     免得留一条没有 Run 值对应的过期记录（审查 工-8）。
+; 注意 binary 的 ValueData 写法：Inno 要**空格分隔的字节串**，裸十六进制串
+; （"02000000…"）报 "Parameter ValueData is not a valid value"（本机逐档实测）。
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "driftlet"; ValueData: """{app}\driftlet.exe"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: binary; ValueName: "driftlet"; ValueData: "02 00 00 00 00 00 00 00 00 00 00 00"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\driftlet.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
