@@ -31,8 +31,12 @@
 #define MyAppPublisher "Driftlet"
 #define MyAppId "com.driftlet.app"
 #define RepoUrl "https://github.com/xiaochengzina/Driftlet"
-; tauri build --no-bundle 的产物（无 dll 需一起装，单文件 exe）
-#define ReleaseExe "..\target\release\driftlet.exe"
+; tauri build --no-bundle 的产物（无 dll 需一起装，单文件 exe）。
+; #ifndef 是给 CI 的纯语法闸留的口子：ci.yml 不编 release 二进制（那要十几分钟），
+; 用 /DReleaseExe=<一个占位文件> 只验 ISPP + [Code] 能否编过，不产出可安装包。
+#ifndef ReleaseExe
+  #define ReleaseExe "..\target\release\driftlet.exe"
+#endif
 
 ; --- WebView2 闸门参数（#ifndef 便于用 ISCC /D 覆盖做分支测试）---
 ; 地板版本 = tauri 渲染进 installer.nsi 的 MINIMUMWEBVIEW2VERSION 实测值
@@ -128,10 +132,17 @@ SetupIconFile=..\icons\icon.ico
 OutputDir=..\target\inno
 ; 两档产物名必须分开：CI 会连着编两次，同名会把先编的那份盖掉（本机实测就盖了）。
 ; 离线档后缀对齐 tools/rename-offline-installer.mjs 既有约定 -setup-offline.exe。
-#if WV2Mode == "offline"
-  OutputBaseFilename={#MyAppName}_{#MyAppVersion}_x64-setup-offline
+; InnoOutName 是给 ci.yml 的纯语法闸留的覆盖口子（不覆盖真包）。
+; **不要把 {#MyAppName} 套进另一个 #define 再代入**：实测那样不会递归展开，
+; ISCC 会编出一个字面名叫 {#MyAppName}_{#MyAppVersion}_x64-setup.exe 的文件。
+#ifdef InnoOutName
+OutputBaseFilename={#InnoOutName}
 #else
-  OutputBaseFilename={#MyAppName}_{#MyAppVersion}_x64-setup
+  #if WV2Mode == "offline"
+OutputBaseFilename={#MyAppName}_{#MyAppVersion}_x64-setup-offline
+  #else
+OutputBaseFilename={#MyAppName}_{#MyAppVersion}_x64-setup
+  #endif
 #endif
 ; 语言：跟随系统界面语言，允许用户手选
 LanguageDetectionMethod=uilanguage

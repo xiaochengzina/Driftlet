@@ -9,10 +9,14 @@ name: Release
 #      + 后端测试 + tauri build 出 NSIS 安装包 ×2（标准版 + 离线版——离线版经
 #      tauri.offline.conf.json 覆盖内嵌 WebView2 完整运行时，面向无网络机器；
 #      应用内更新仍只下载标准版）
-#   3. 两个包各算 SHA-256 并上传为 workflow artifact——发布前从这里下载产物
+#   2b. Inno Setup 安装包 ×2（同两档，脚本 windows/installer.iss，换装打包器的
+#      动机见该文件头）。**过渡期与 NSIS 并行出包**：Inno 实机过完一遍后把上面
+#      NSIS 那几步删掉。发布时两套只能发一套——update.rs:96 按资产名后缀
+#      _x64-setup.exe 挑包，两套标准包同名，GitHub Release 也不允许重名资产。
+#   3. 各包算 SHA-256 并上传为 workflow artifact——发布前从这里下载产物
 #      实机过一遍，再上传到 GitHub Release
-#   4. run 摘要写出两个包的 SHA-256；release notes 末尾的 `SHA256:` 一行填
-#      **标准版**那个，应用内更新下载校验的就是它
+#   4. run 摘要写出各包的 SHA-256；release notes 末尾的 `SHA256:` 一行填
+#      **要发布的那套标准版**那个，应用内更新下载校验的就是它
 #
 # 发布动作（gh release create / 上传资产）不在本工作流内——见
 # docs/架构与机制总览.md §13（中文版）：下载产物、实机过一遍后手动发 release。
@@ -127,6 +131,42 @@ jobs:
           "exe_path=$dst" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "sha256_unsigned_offline=$hash" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
+      # ── Inno Setup 候选包（过渡期与 NSIS 并行，见文件头 2b）──────────────────
+      # 复用上面 tauri build 已经产出的 src-tauri/target/release/driftlet.exe，
+      # 不再跑一遍 Rust（脚本里 ReleaseExe 就指它）。离线档的 WebView2 完整运行时
+      # 由 tools/fetch-wv2.ps1 取：微软跳转器不可达时它会回退到 tauri 缓存里那份
+      # 同样微软验签的载荷，两条路都要过 PE/体积/Authenticode 三闸。
+      - name: Build Inno installers (standard + offline)
+        shell: pwsh
+        id: inno
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = '${{ steps.version.outputs.version }}'
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+                    "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
+                    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") |
+                  Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { $c = Get-Command iscc.exe -ErrorAction SilentlyContinue; if ($c) { $iscc = $c.Source } }
+          if (-not $iscc) { Write-Error 'ISCC.exe not found (checked Program Files, Program Files (x86), LOCALAPPDATA and PATH)'; exit 1 }
+          Write-Host "ISCC: $iscc"
+          # 先删同名旧产物：否则"文件存在"式校验会把上一轮的包当成本轮成果
+          # （本地复跑实测就发生过——产物名写坏、编出字面名文件，校验却因旧包还在而通过）
+          Remove-Item "src-tauri\target\inno\Driftlet_${v}_x64-setup*.exe" -Force -ErrorAction SilentlyContinue
+          & $iscc src-tauri\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & tools\fetch-wv2.ps1 -Offline
+          if ($LASTEXITCODE -ne 0) { Write-Error 'WebView2 offline runtime unavailable'; exit 1 }
+          & $iscc /DWV2Mode=offline src-tauri\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($e in @(@('std', "Driftlet_${v}_x64-setup"), @('offline', "Driftlet_${v}_x64-setup-offline"))) {
+            $p = "src-tauri\target\inno\$($e[1]).exe"
+            if (-not (Test-Path $p)) { Write-Error "missing $p"; exit 1 }
+            $h = (Get-FileHash $p -Algorithm SHA256).Hash.ToLower()
+            Write-Host "inno $($e[0]): $p sha256=$h"
+            "$($e[0])_path=$p" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            "$($e[0])_sha=$h" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          }
+
       # 产物以 workflow artifact 交付：发布前从这里下载两个包实机验证，再上传到
       # GitHub Release。archive: false = 原始 exe 直传（不打 zip），下载即用。
       - name: Upload unsigned installer artifact
@@ -145,6 +185,22 @@ jobs:
           archive: false
           retention-days: 14
 
+      - name: Upload Inno installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: driftlet-inno-setup-unsigned
+          path: ${{ steps.inno.outputs.std_path }}
+          archive: false
+          retention-days: 14
+
+      - name: Upload Inno offline installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: driftlet-inno-setup-offline-unsigned
+          path: ${{ steps.inno.outputs.offline_path }}
+          archive: false
+          retention-days: 14
+
       - name: Release summary
         if: always()
         shell: pwsh
@@ -152,13 +208,22 @@ jobs:
           $v = '${{ steps.version.outputs.version }}'
           $unsigned = '${{ steps.locate.outputs.sha256_unsigned }}'
           $unsignedOffline = '${{ steps.locate_offline.outputs.sha256_unsigned_offline }}'
+          $innoStd = '${{ steps.inno.outputs.std_sha }}'
+          $innoOffline = '${{ steps.inno.outputs.offline_sha }}'
           $md = @()
           $md += "## Driftlet $v 发布候选"
           $md += ""
+          $md += "### NSIS（当前在发）"
           $md += "- 安装包 SHA-256：``$unsigned``（artifact ``driftlet-setup-unsigned``）"
           $md += "- 离线版（内嵌 WebView2 运行时）SHA-256：``$unsignedOffline``（artifact ``driftlet-setup-offline-unsigned``）"
           $md += ""
-          $md += "包未代码签名：release notes 末尾的 ``SHA256:`` 一行填**安装包**那个哈希——应用内更新下载校验的就是它。"
+          $md += "### Inno Setup（过渡期候选，实机验过就取代 NSIS）"
+          $md += "- 安装包 SHA-256：``$innoStd``（artifact ``driftlet-inno-setup-unsigned``）"
+          $md += "- 离线版 SHA-256：``$innoOffline``（artifact ``driftlet-inno-setup-offline-unsigned``）"
+          $md += ""
+          $md += "两套标准包**同名**（``Driftlet_${v}_x64-setup.exe``），而应用内更新按资产名后缀 ``_x64-setup.exe`` 挑包（update.rs:96）、GitHub Release 也不允许重名资产——一次发布只能选一套上传。"
+          $md += ""
+          $md += "包未代码签名：release notes 末尾的 ``SHA256:`` 一行填**要发布的那套安装包**那个哈希——应用内更新下载校验的就是它。"
           $md += ""
           $md += "下一步（手动）：下载产物 → 实机把主要路径过一遍 → ``gh release create``（见 docs/架构与机制总览.md §13）。"
           $md -join "`n" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8
