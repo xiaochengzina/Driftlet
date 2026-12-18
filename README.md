@@ -379,7 +379,7 @@ npm run dev           # 仅启动 Vite 前端
 npm run build         # 构建前端到 dist/
 npm run tauri dev     # 开发模式（前端 + Tauri）
 npm run tauri build   # 生产构建安装包
-npm run build:offline # 离线版安装包（内嵌 WebView2 完整运行时，构建时需联网拉取一次；自动保护既有标准包、产物改名 <-offline> 后缀，两版本互不覆盖）
+npm run build:installers # 一次编译产出两个安装包：标准版 + 离线版（内嵌 WebView2 完整运行时，打离线版时需联网拉取一次；离线版先打并立刻改名 <-offline> 后缀，与标准版互不覆盖）
 ```
 
 安装包产物（仅 NSIS，`bundle.targets = ["nsis"]`；安装器中英双语自动跟随系统 UI 语言）：

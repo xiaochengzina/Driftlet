@@ -379,7 +379,7 @@ npm run dev           # Start the Vite frontend only
 npm run build         # Build the frontend to dist/
 npm run tauri dev     # Development mode (frontend + Tauri)
 npm run tauri build   # Production installer build
-npm run build:offline # Offline installer (full WebView2 runtime embedded; needs network once at build time; preserves any existing standard build and renames the output with a <-offline> suffix — the two never overwrite each other)
+npm run build:installers # One compile, two installers: standard + offline (full WebView2 runtime embedded; fetching it needs network once; the offline build runs first and is renamed with a <-offline> suffix immediately, so the two never overwrite each other)
 ```
 
 Installer artifacts (NSIS only, `bundle.targets = ["nsis"]`; the installer is Chinese-English bilingual and automatically follows the system UI language):

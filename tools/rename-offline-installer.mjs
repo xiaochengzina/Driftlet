@@ -6,7 +6,7 @@
  * productName+版本+架构命名，打包配置无改名面），两个产物不能一样：本脚本把
  * 离线版改成 <-offline> 后缀。版本号取 tauri.conf.json（bundler 的命名来源）。
  *
- * 两用：被 tools/build-offline.mjs import（renameOfflineInstaller），或直接
+ * 两用：被 tools/build-installers.mjs import（renameOfflineInstaller），或直接
  * 命令行运行（stdout 只打印改名后的相对路径供 CI 捕获，exit 非 0 即失败）。
  */
 import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
