@@ -1,9 +1,11 @@
 ; Driftlet — Inno Setup 6 安装脚本
 ;
-; 状态：**第 1 笔，只有骨架**。尚未接进任何工作流——CI 与 Release 仍走 NSIS
-; （tauri-cli 2.11.4 的 Windows 目标只有 msi|nsis，Inno 必须自己调 ISCC）。
-; 后续笔次补：WebView2 版本地板检测与离线运行时、更新链路的静默参数与退出码、
-; 卸载时清数据钩子（对应现在 installer.nsi 的 8 处自定义）。
+; 状态：**第 2 笔**——骨架 + WebView2 闸门（[Code] 的 PrepareToInstall）。尚未接进
+; 任何工作流——CI 与 Release 仍走 NSIS（tauri-cli 2.11.4 的 Windows 目标只有
+; msi|nsis，Inno 必须自己调 ISCC）。
+; 后续笔次补：离线包内嵌完整运行时的分支、更新链路的静默参数与退出码（静默调用
+; 必须带 /SUPPRESSMSGBOXES，理由见 [Code] 段头）、卸载时清数据钩子（对应现在
+; installer.nsi 的 8 处自定义）。
 ;
 ; 路径都相对本文件（src-tauri\windows\）。
 ;
@@ -26,6 +28,25 @@
 #define RepoUrl "https://github.com/xiaochengzina/Driftlet"
 ; tauri build --no-bundle 的产物（无 dll 需一起装，单文件 exe）
 #define ReleaseExe "..\target\release\driftlet.exe"
+
+; --- WebView2 闸门参数（#ifndef 便于用 ISCC /D 覆盖做分支测试）---
+; 地板版本 = tauri 渲染进 installer.nsi 的 MINIMUMWEBVIEW2VERSION 实测值，
+; 两条产品线的安装包必须同口径，改这里要同步看 NSIS 侧。
+#ifndef WV2Floor
+  #define WV2Floor "111.0.0.0"
+#endif
+; 微软在线引导程序（EverGreen bootstrapper，实测 1,993,952 字节，
+; sha256 前缀 aa0d34bc；取法见 tools/fetch-wv2.ps1）。
+; 标准包内嵌它而不是安装时下载：Inno 的下载要走 TDownloadWizardPage
+; （静默模式行为另验），且微软 fwlink 指向的版本会变、钉不住哈希；
+; 内嵌 1.9MB 换来的是"引导这一步本身不依赖网络"，运行时尚需联网拉。
+#ifndef WV2Bootstrapper
+  #define WV2Bootstrapper "..\target\wv2\MicrosoftEdgeWebview2Setup.exe"
+#endif
+#define Wv2AbsPath AddBackslash(SourcePath) + WV2Bootstrapper
+#if FileExists(Wv2AbsPath) == False
+  #error WebView2 引导程序不存在，先跑 tools\fetch-wv2.ps1 取到 src-tauri\target\wv2\
+#endif
 
 [Setup]
 AppId={#MyAppId}
@@ -70,6 +91,18 @@ Name: "zh"; MessagesFile: "inno\ChineseSimplified.isl"; LicenseFile: "installer-
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[CustomMessages]
+; [Code] 里给用户的文案（Inno 没有 NSIS 的 DetailPrint，进度只进 /LOG；
+; 这些串只在真出问题时以对话框出现，所以只写必要的四条）
+en.Wv2Busy=Checking Microsoft Edge WebView2
+zh.Wv2Busy=正在检查 Microsoft Edge WebView2
+en.Wv2Installing=Installing Microsoft Edge WebView2
+zh.Wv2Installing=正在安装 Microsoft Edge WebView2
+en.Wv2FailNew=Microsoft Edge WebView2 could not be installed. Driftlet needs it to run, so setup has stopped. Install the runtime and run this setup again.
+zh.Wv2FailNew=无法安装 Microsoft Edge WebView2。Driftlet 需要它才能运行，安装已停止。请先自行安装运行时，再重新运行本安装程序。
+en.Wv2FailOld=Microsoft Edge WebView2 is still older than the required version
+zh.Wv2FailOld=Microsoft Edge WebView2 仍低于要求的版本
+
 [Files]
 Source: "{#ReleaseExe}"; DestDir: "{app}"; Flags: ignoreversion
 ; .dskin 的文件类型图标（与 tauri.conf 的 resources 同源）
@@ -82,6 +115,9 @@ Source: "..\..\examples\isles-clock\*";     DestDir: "{app}\bundled-skins\isles-
 Source: "..\..\examples\isles-monitor\*";   DestDir: "{app}\bundled-skins\isles-monitor";   Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\examples\isles-weather\*";   DestDir: "{app}\bundled-skins\isles-weather";   Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\examples\isles-timer\*";     DestDir: "{app}\bundled-skins\isles-timer";     Flags: ignoreversion recursesubdirs createallsubdirs
+; WebView2 在线引导程序：dontcopy = 不落到 {app}，只在 [Code] 里按需解到 {tmp}，
+; 安装结束由 Inno 连 {tmp} 一起删（对齐 NSIS 自定义⑥「载荷用完即删」）
+Source: "{#WV2Bootstrapper}"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\driftlet.exe"
@@ -103,3 +139,167 @@ Filename: "{app}\driftlet.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; 
 ; 卸载时清数据（对应 NSIS 的 POSTUNINSTALL 全删）在下一笔与更新链路一起处理，
 ; 这里先只保证 Inno 自身产物不留存
 Type: filesandordirs; Name: "{app}\update"
+
+[Code]
+// WebView2 闸门：语义逐条对齐 installer.nsi 的 Section WebView2（模板里唯一有
+// 真实产品行为的一段）。移植时实测到的 Inno 6.7.3 差异，别照 NSIS 想当然：
+//   · 没有 NSIS 的 DetailPrint，[Code] 里的进度只能进 Log（/LOG 或 SetupLogging）。
+//   · 没有 CompareVersion，版本四段自己比；Pascal 也不支持带值 Exit。
+//   · [Code] 段内注释只能用 //，; 只在段外有效。
+//   · {param|NAME} 编得过但运行期报 "Unknown constant"，且 /VERYSILENT 下会弹
+//     一个阻塞错误框——更新标记一律读 GetCmdTail（实测它含全部自定义参数）。
+//   · **静默模式不抑制对话框**：MsgBox、SuppressibleMsgBox、以及 PrepareToInstall
+//     返回错误，在 /SILENT 与 /VERYSILENT 下都会真弹出来并阻塞到有人点（已截图
+//     实证）。唯一出口是再加 /SUPPRESSMSGBOXES：实测框不再出现、按指定默认值
+//     返回、PrepareToInstall 失败时退出码 7、0.4 秒返回。
+//     → 更新链路与任何静默调用（下一笔的 install_update）必须带这个参数，
+//       否则一次静默部署会永久挂在一个看不见的框上。
+
+const
+  WV2_APPGUID = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  WV2_CLIENTS = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\';
+  WV2_UPDATER = 'SOFTWARE\Microsoft\EdgeUpdate';
+  WV2_FLOOR   = '{#WV2Floor}';
+  WV2_BOOTSTRAPPER = 'MicrosoftEdgeWebview2Setup.exe';
+
+function Wv2Part(const V: String; Idx: Integer): Integer;
+var
+  S: String;
+  P: Integer;
+begin
+  // 取版本串第 Idx 段（1 起）；缺段或非数字都按 0，与 NSIS 的 VersionCompare 宽容度一致。
+  // 注意 Inno 的 Pascal 不支持带值 Exit（实测报 "Semicolon expected"），一律先赋 Result
+  S := V;
+  while Idx > 1 do
+  begin
+    P := Pos('.', S);
+    if P = 0 then
+    begin
+      Result := 0;
+      Exit;
+    end;
+    Delete(S, 1, P);
+    Dec(Idx);
+  end;
+  P := Pos('.', S);
+  if P > 0 then S := Copy(S, 1, P - 1);
+  Result := StrToIntDef(S, 0);
+end;
+
+function Wv2VerGe(const A: String; const B: String): Boolean;
+var
+  I: Integer;
+begin
+  // Inno 的 [Code] 没有 CompareVersion，四段自己比（实测标识符不存在）
+  Result := True;
+  for I := 1 to 4 do
+  begin
+    if Wv2Part(A, I) > Wv2Part(B, I) then
+      Break;
+    if Wv2Part(A, I) < Wv2Part(B, I) then
+    begin
+      Result := False;
+      Break;
+    end;
+  end;
+end;
+
+function Wv2Pv: String;
+var
+  S: String;
+begin
+  Result := '';
+  // NSIS 读的是 SOFTWARE\WOW6432Node\…（32 位视图）；本脚本跑在 64 位安装模式，
+  // 等价写法是 HKLM32 而不是 HKLM64
+  if RegQueryStringValue(HKLM32, WV2_CLIENTS + WV2_APPGUID, 'pv', S) then
+    Result := S
+  else if RegQueryStringValue(HKCU, WV2_CLIENTS + WV2_APPGUID, 'pv', S) then
+    Result := S;
+end;
+
+function Wv2Ok(const Pv: String; const Fresh: Boolean): Boolean;
+begin
+  Result := (Pv <> '') and (Fresh or Wv2VerGe(Pv, WV2_FLOOR));
+end;
+
+function Wv2IsUpdateRun: Boolean;
+begin
+  // 更新链路（应用侧 install_update 拉起新包）不动运行时——对齐 NSIS 的
+  // $UpdateMode <> 1；标记由更新那笔以 /DRIFTLET-UPDATE 传入
+  Result := Pos('/DRIFTLET-UPDATE', GetCmdTail) > 0;
+end;
+
+procedure Wv2ViaEdgeUpdater(var R: Integer);
+var
+  P: String;
+begin
+  R := 1;
+  // 引导程序失败时的回退：EdgeUpdate 自己会经系统服务提权（needsadmin=true），
+  // 这条路径与 NSIS 同序、标准包实机验证可用
+  if not RegQueryStringValue(HKLM32, WV2_UPDATER, 'path', P) then
+    RegQueryStringValue(HKCU, WV2_UPDATER, 'path', P);
+  if P <> '' then
+    Exec(P, '/install appguid=' + WV2_APPGUID + '&needsadmin=true', '',
+         SW_HIDE, ewWaitUntilTerminated, R);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Pv: String;
+  R: Integer;
+  Fresh: Boolean;
+  Retry: Boolean;
+begin
+  Result := '';
+  NeedsRestart := False;
+  if Wv2IsUpdateRun then
+  begin
+    Log('WebView2: 更新链路，跳过运行时检查');
+    Exit;
+  end;
+  Pv := Wv2Pv;
+  Fresh := (Pv = '');
+  if Wv2Ok(Pv, Fresh) then
+  begin
+    Log('WebView2: 已装 ' + Pv + '，达地板 ' + WV2_FLOOR + '，跳过');
+    Exit;
+  end;
+  Log('WebView2: 当前 [' + Pv + '] 地板 ' + WV2_FLOOR + ' → 需要装/升级');
+  Retry := True;
+  while Retry do
+  begin
+    Retry := False;
+    ExtractTemporaryFile(WV2_BOOTSTRAPPER);
+    // 引导程序无需 runas 分支：EdgeUpdate 服务代提权（NSIS 自定义⑦同款结论），
+    // 且本脚本 PrivilegesRequired=admin，安装器进程本身已提权
+    Exec(AddBackslash(ExpandConstant('{tmp}')) + WV2_BOOTSTRAPPER,
+         '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, R);
+    // 载荷报错 ≠ 没装上（自定义⑨：EdgeUpdate 被精简的机器上本体已装、仅注册步
+    // 报错），一律先复验 pv 再判负
+    Pv := Wv2Pv;
+    if Wv2Ok(Pv, Fresh) then
+    begin
+      Log('WebView2: 引导程序完成，pv=' + Pv);
+      Break;
+    end;
+    Wv2ViaEdgeUpdater(R);
+    Pv := Wv2Pv;
+    if Wv2Ok(Pv, Fresh) then
+    begin
+      Log('WebView2: EdgeUpdate 回退完成，pv=' + Pv);
+      Break;
+    end;
+    Log('WebView2: 仍不达标，pv=[' + Pv + '] EdgeUpdate rc=' + IntToStr(R));
+    if Fresh then
+      // 全新装失败 = 应用起不来，终止（同 NSIS 的 Abort）
+      Result := CustomMessage('Wv2FailNew')
+    else
+      // 仅低于地板 = 可降级运行（皮肤降级 + 启动提醒兜底），给忽略
+      case SuppressibleMsgBox(CustomMessage('Wv2FailOld') + ' ' + WV2_FLOOR + '.',
+                              mbError, MB_ABORTRETRYIGNORE, IDIGNORE) of
+        IDABORT:  Result := CustomMessage('Wv2FailNew');
+        IDRETRY:  Retry := True;
+        IDIGNORE: Log('WebView2: 用户选择带着旧运行时继续');
+      end;
+  end;
+end;
