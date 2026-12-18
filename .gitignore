@@ -1,6 +1,10 @@
 node_modules/
 dist/
 target/
+# 前端内容指纹（tools/hash-dist.mjs 写，src-tauri/build.rs 监听）。派生产物，
+# 且必须"只在 dist 内容变化时才更新 mtime"，所以绝不能入库——入库后 checkout
+# 会刷新它的 mtime，白白触发一次 app crate 重编。
+src-tauri/.dist-fingerprint
 .tmp-ico-src/
 .venv/
 .DS_Store

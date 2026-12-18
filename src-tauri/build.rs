@@ -1,12 +1,23 @@
 fn main() {
-    // **必须显式盯住 ../dist**：tauri-build 只对 tauri.conf.json / capabilities /
-    // bundle resources 发 cargo:rerun-if-changed，不管前端产物目录（实测
-    // target/release/build/driftlet-*/output 的 directive 列表里没有 dist），而
-    // ../dist 又在包外，cargo 默认不监听。于是改了 src/js 并重新 vite build 之后，
-    // `cargo build --release` 复用缓存的构建脚本产物，链接进去的还是上一次那份
-    // 压缩资源——前端静默发旧，无任何报错（2026-12-18 实机撞中：步进器改动装到机器上
-    // 不生效，exe 内嵌 chunk 名与 dist/assets 对不上）。
-    println!("cargo:rerun-if-changed=../dist");
+    // **必须让构建脚本盯住前端产物**：tauri-build 只对 tauri.conf.json /
+    // capabilities / bundle resources 发 cargo:rerun-if-changed，不管前端产物目录
+    // （实测 target/release/build/driftlet-*/output 的 directive 列表里没有 dist）。
+    // 于是改了 src/js 并重新 vite build 之后，`cargo build --release` 认为一切
+    // 未变、直接复用上次产物，链接进去的还是旧的压缩资源——前端静默发旧、全程
+    // 无报错（2026-12-18 实机撞中：步进器改动装到机器上不生效，exe 内嵌 chunk 名
+    // 与 dist/assets 对不上）。
+    //
+    // 盯的文件是**内容指纹**而不是 ../dist 目录，因为 cargo 比的是给定路径自身的
+    // mtime：vite build 每次都清空重建 dist，盯目录会让每次 `cargo build` /
+    // `cargo test` 都白重编 app crate（实测 187s）。指纹由前端构建这一步写
+    // （package.json 的 build = vite build && node tools/hash-dist.mjs），只在
+    // dist 内容真变了才更新 mtime。实测两个方向都对：
+    //   dist 内容变 → 指纹变 → cargo 重编（187s）；
+    //   内容没变（哪怕 vite 重跑过）→ 指纹不动 → cargo 跳过（0.7s）。
+    // 注意别指望它省 `npm run tauri build` 的时间：那条路径下 tauri CLI 每次都会
+    // 让 app crate 重编（实测 build.rs 根本不重跑，194s 是 crate 自身的编译链接），
+    // 与这条 directive 无关——加它只为正确性，不为提速。
+    println!("cargo:rerun-if-changed=.dist-fingerprint");
 
     // app 清单改由下面的 compile_for_everything 统一嵌入，这里必须让 tauri 的
     // winres 资源不再带 RT_MANIFEST——否则 bins 会吃到两份 MANIFEST/1

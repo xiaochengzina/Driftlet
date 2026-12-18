@@ -8,7 +8,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node tools/hash-dist.mjs",
     "check": "node tools/check-repo-hygiene.mjs",
     "build:offline": "node tools/build-offline.mjs",
     "tauri": "tauri",
