@@ -105,9 +105,20 @@ const API = {
     return invoke<string | null>('pick_skin_package');
   },
 
-  /** 把已安装皮肤文件夹打成 .dskin：返回保存路径；用户取消返回 null */
-  packageSkin(skinId: string): Promise<string | null> {
-    return invoke<string | null>('package_skin', { skinId });
+  /** 打包导出字段覆盖（后端 package::PackageOverrides，camelCase）：只影响写进
+   *  .dskin 的那份 skin.json，磁盘上的皮肤不动；空串 = 删除该字段；id 不在其列 */
+  packageSkin(
+    skinId: string,
+    overrides?: {
+      nameZh?: string;
+      nameEn?: string;
+      author?: string;
+      version?: string;
+      descriptionZh?: string;
+      descriptionEn?: string;
+    },
+  ): Promise<string | null> {
+    return invoke<string | null>('package_skin', { skinId, overrides });
   },
 
   inspectSkinPackage(packagePath: string): Promise<PackageInfo> {

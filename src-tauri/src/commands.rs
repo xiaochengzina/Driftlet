@@ -2083,6 +2083,7 @@ pub async fn package_skin(
     window: tauri::WebviewWindow,
     app: AppHandle,
     skin_id: String,
+    overrides: Option<package::PackageOverrides>,
 ) -> Result<Option<String>, String> {
     require_manager(&window)?;
     use tauri_plugin_dialog::DialogExt;
@@ -2092,14 +2093,34 @@ pub async fn package_skin(
     if !dir.is_dir() {
         return Err(trf(&lang, Key::SkinNotFound, &[skin_id.as_str()]));
     }
+    let overrides = overrides.unwrap_or_default();
     // 装载校验先行（manifest 合法 + entry 存在）——校验失败不出保存对话框
     let manifest = loader::load_skin_manifest(&dir)?;
     // 命名约定：<id>-<version>.dskin；无 version 退化为 <id>.dskin（CLI 同规则）。
+    // 弹窗里改过 version 时用新值命名，否则会出现"包内写 2.0.0、文件名还叫 1.0.0"。
     // manifest.id 是 Option（装载校验已保证已安装皮肤有 id），兜底回传 skin_id
     let id = manifest.id.as_deref().unwrap_or(&skin_id);
-    let default_name = match &manifest.version {
-        Some(v) if !v.is_empty() => format!("{}-{}.dskin", id, v),
-        _ => format!("{}.dskin", id),
+    let version = overrides
+        .version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            manifest
+                .version
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    // version 会拼进默认文件名，路径分隔符会把文件写到意外位置
+    if let Some(v) = version {
+        if v.contains('/') || v.contains('\\') {
+            return Err(trf(lang.as_str(), Key::InvalidSkinId, &[v]));
+        }
+    }
+    let default_name = match version {
+        Some(v) => format!("{}-{}.dskin", id, v),
+        None => format!("{}.dskin", id),
     };
     let handle = app.clone();
     let filter_name = tr(&lang, Key::DskinFilterName);
@@ -2116,7 +2137,7 @@ pub async fn package_skin(
     .map_err(|e| trf(&lang, Key::DialogError, &[&e.to_string()]))?;
     let Some(dest) = dest else { return Ok(None) };
     let path = std::path::PathBuf::from(&dest);
-    package::create_package(&dir, &path, &lang, &package::PackageOverrides::default())?;
+    package::create_package(&dir, &path, &lang, &overrides)?;
     Ok(Some(dest))
 }
 
