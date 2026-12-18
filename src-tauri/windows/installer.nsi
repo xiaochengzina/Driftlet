@@ -70,7 +70,6 @@ ${StrLoc}
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !define STARTMENUFOLDER "{{start_menu_folder}}"
 
-Var DriftletLicenseFont   ; 许可正文控件的字体句柄（建一次，页面每次显示复用）
 Var PassiveMode
 Var UpdateMode
 Var NoShortcutMode
@@ -197,63 +196,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; display time, so Chinese installers get the pure-Chinese text and everyone
 ; else the English text (LicenseLangString definitions live right after the
 ; MUI_LANGUAGE inserts below — forward references resolve fine).
-; Driftlet customization: the agreement body never follows the installer font.
-; The license text area is a RichEdit built by the NSIS stub (control 1000, see
-; MUI2's Pages/License.nsh: `GetDlgItem ... 1000`), and unlike the static
-; labels it does NOT inherit the dialog font — it keeps RichEdit's own default
-; face (serif Latin + bitmap-looking CJK), which is exactly the mismatch visible
-; on the license page after the Segoe UI / 微软雅黑 UI switch. Fix: hand that one
-; control the language font explicitly every time the page shows. Same
-; `$(^Font)`/`$(^FontSize)` pair MUI2 uses for its own header font, so this
-; tracks the .nlf header (see installer-hooks.nsh) instead of hardcoding a face.
-Function DriftletLicensePageShow
-  ${If} $DriftletLicenseFont == ""
-    CreateFont $DriftletLicenseFont "$(^Font)" "$(^FontSize)" "400"
-  ${EndIf}
-  ; 控件句柄：MUI2 在调我们的 SHOW 之前已经 FindWindow/GetDlgItem 过一次
-  ; （Pages/License.nsh:125-128），所以直接复用它的变量——**许可页的父窗口是子对话框
-  ; `#32770`，不是 $HWNDPARENT**，按 $HWNDPARENT 取 1000 号会得到空句柄，
-  ; 消息静默丢弃（第一版就栽在这里：编译通过、截图不变）。取不到时按同一路径自取。
-  StrCpy $R0 "$mui.LicensePage.LicenseText"
-  ${If} $R0 == ""
-    FindWindow $R3 "#32770" "" $HWNDPARENT
-    GetDlgItem $R0 $R3 1000
-  ${EndIf}
-  ${If} $R0 == ""
-    Return
-  ${EndIf}
-  SendMessage $R0 ${WM_SETFONT} $DriftletLicenseFont 1
-
-  ; 兜底（与 WM_SETFONT 同时发，省得再跑一轮）：RichEdit 里**字符格式优先于控件
-  ; 字体**，只发 WM_SETFONT 时某些版本/主题下正文仍按默认面渲染。再发一次
-  ; EM_SETCHARFORMAT(0x0444) + SCF_ALL(4)，dwMask = CFM_SIZE(0x1)|CFM_FACE(0x00020000)。
-  ; 结构体是 CHARFORMAT2W，本机按 wingdi.h 字段顺序用 ctypes 实测布局：
-  ;   cbSize@0 dwMask@4 dwEffects@8 yHeight@12 xOffset@16 crTextColor@20
-  ;   bCharSet@24 bPitchAndFamily@25 szFaceName@26(WCHAR[32]) wWeight@90 sSpacing@92
-  ;   crBackColor@96（**94..95 是对齐填充，必须显式 &i 2 占位**）… 总 120 字节
-  ;   （ANSI 版同序为 88 字节，与公开值一致，可反证该布局正确）
-  ; yHeight 单位是缇（twips）= 磅 × 20；bCharSet=1(DEFAULT_CHARSET)；
-  ; 掩码未涉及的字段一律显式写 0，不把 System::Alloc 的未初始化内存交给系统读。
-  StrCpy $R1 "$(^FontSize)"
-  IntOp $R1 $R1 * 20
-  System::Alloc 120
-  Pop $R2
-  System::Call "*$R2(i 120, i 0x00020001, i 0, i $R1, i 0, i 0, b 1, b 0, &w 32 '$(^Font)', h 0, h 0, &i 2, i 0, i 0, i 0, h 0, h 0, b 0, b 0, b 0, b 0, i 0)"
-  ; 同一条消息发两次，wParam 不同、各管一半（微软文档：EM_SETCHARFORMAT 的
-  ; wParam「如果此参数为零，则设置默认字符格式」，另有 SCF_DEFAULT 同义）：
-  ;   wParam = 0        → 设**默认字符格式**：此后灌进来的文本按它排（NSIS 是在
-  ;                       页面建好后才把协议文本流进控件，只发 SCF_ALL 会赶在前面）
-  ;   wParam = SCF_ALL(4) → 重排**已存在**的文本（页面二次进入、或文本先于回调时就靠它）
-  ; 不用 EM_SETDEFAULTCHARFORMAT(0x047B)：本机 SDK 的 richedit.h 里没有该定义
-  ; （只到 EM_SETCHARFORMAT = WM_USER+68），发一个无法就地核实的常量不值得，
-  ; 文档化的 wParam=0 是同一件事。
-  SendMessage $R0 0x0444 0 $R2
-  SendMessage $R0 0x0444 4 $R2
-  System::Free $R2
-FunctionEnd
-
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW DriftletLicensePageShow
 !insertmacro MUI_PAGE_LICENSE $(driftletLicenseData)
 
 ; 3. Install mode (if it is set to `both`)
@@ -584,7 +527,7 @@ FunctionEnd
 
 ;Languages
 {{#each languages}}
-!insertmacro MUI_LANGUAGEEX "${DRIFTLET_LANGDIR}" "{{this}}"   ; Driftlet customization: 平台原生 UI 字体（见 installer-hooks.nsh）
+!insertmacro MUI_LANGUAGE "{{this}}"
 {{/each}}
 !insertmacro MUI_RESERVEFILE_LANGDLL
 {{#each language_files}}

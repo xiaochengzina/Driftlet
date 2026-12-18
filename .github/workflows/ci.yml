@@ -70,27 +70,3 @@ jobs:
       # 不存在需要人肉对拍的镜像；这里只证明打包端可构建。
       - name: pack-skin builds
         run: cargo build --release --manifest-path tools/pack-skin/Cargo.toml
-      # Inno 脚本闸：ISPP 预处理 + [Code] 的 Pascal 都能编过，且 vendored 的
-      # WebView2 引导程序在位（[Files] 缺文件即失败）。
-      # 这里不编 release 二进制（十几分钟），所以 /DReleaseExe 指一个两字节占位
-      # 文件、/DInnoOutName 把产物写到独立名字上——这个包不可安装、也不上传，
-      # 只证明脚本本身没坏；真包在 release.yml 编。
-      # 依赖 runner 自带 Inno Setup（windows-latest 镜像的 toolset 里有 innosetup）；
-      # 哪天镜像去掉了它，这一步会红——那是有意的：换打包器的闸门不该静默失效。
-      - name: Inno script compiles
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-                    "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
-                    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") |
-                  Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) { $c = Get-Command iscc.exe -ErrorAction SilentlyContinue; if ($c) { $iscc = $c.Source } }
-          if (-not $iscc) { Write-Error 'ISCC.exe not found (checked Program Files, Program Files (x86), LOCALAPPDATA and PATH)'; exit 1 }
-          Write-Host "ISCC: $iscc"
-          New-Item -ItemType Directory -Force src-tauri\target\inno-syntact | Out-Null
-          [System.IO.File]::WriteAllBytes(
-            "$PWD\src-tauri\target\inno-syntact\driftlet.exe", [byte[]](0x4D, 0x5A))
-          & $iscc "/DReleaseExe=..\target\inno-syntact\driftlet.exe" `
-             "/DInnoOutName=inno-syntax-check" src-tauri\windows\installer.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

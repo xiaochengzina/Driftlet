@@ -61,24 +61,3 @@
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
 !macroend
-
-; ── 向导字体：改用各语言的平台原生 UI 字体 ────────────────────────────────
-;
-; NSIS 的界面字体**不在 MUI 里设**（MUI2 没有 MUI_FONT，全量 grep NSIS 的
-; Include 与 Contrib/Modern UI 2 都搜不到这个键）。真正生效的地方是**语言文件
-; 表头第 7/8 行**（`# Font and size - dash (-) means default` 下面那两行）：
-; makensis 编译期读进去，安装运行时据此 CreateFont 应用到对话框与全部控件。
-; MUI2 页眉/标题用的 `$(^Font)` 也来自同一处。
-;
-; 出厂默认值让向导显旧，且两种语言旧的原因不同：
-;   English.nlf    → `-` / `-`  ⇒ NSIS 默认（≈Tahoma 8，Win9x 观感）
-;   SimpChinese.nlf→ `宋体` / `9` ⇒ 宋点阵感，Windows 11 早就不用它做 UI 字体
-; 所以按语言各给平台原生 UI 面：英文 Segoe UI 9、中文 微软雅黑 UI 9
-; （**不用一个 Segoe UI 通吃**：它没有中文字形，只能靠 GDI 字体回退，
-; 回退到谁是系统配置说了算，不是我们能定的）。
-;
-; 本文件在 `!include "{{installer_hooks}}"` 处被以**绝对路径**引入，故
-; `${__FILEDIR__}` 解析为 src-tauri\windows（实测：FD=<include 文件自身目录>），
-; 下面这两个 .nlf 是 NSIS 3.11 出厂语言文件的副本，**只改了表头字体两行**，
-; 译文一字未动。升级 NSIS 时要重新对表（译文会随上游更新）。
-!define DRIFTLET_LANGDIR "${__FILEDIR__}\langfiles"
