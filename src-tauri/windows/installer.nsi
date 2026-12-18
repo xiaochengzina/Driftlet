@@ -239,6 +239,15 @@ Function DriftletLicensePageShow
   System::Alloc 120
   Pop $R2
   System::Call "*$R2(i 120, i 0x00020001, i 0, i $R1, i 0, i 0, b 1, b 0, &w 32 '$(^Font)', h 0, h 0, &i 2, i 0, i 0, i 0, h 0, h 0, b 0, b 0, b 0, b 0, i 0)"
+  ; 同一条消息发两次，wParam 不同、各管一半（微软文档：EM_SETCHARFORMAT 的
+  ; wParam「如果此参数为零，则设置默认字符格式」，另有 SCF_DEFAULT 同义）：
+  ;   wParam = 0        → 设**默认字符格式**：此后灌进来的文本按它排（NSIS 是在
+  ;                       页面建好后才把协议文本流进控件，只发 SCF_ALL 会赶在前面）
+  ;   wParam = SCF_ALL(4) → 重排**已存在**的文本（页面二次进入、或文本先于回调时就靠它）
+  ; 不用 EM_SETDEFAULTCHARFORMAT(0x047B)：本机 SDK 的 richedit.h 里没有该定义
+  ; （只到 EM_SETCHARFORMAT = WM_USER+68），发一个无法就地核实的常量不值得，
+  ; 文档化的 wParam=0 是同一件事。
+  SendMessage $R0 0x0444 0 $R2
   SendMessage $R0 0x0444 4 $R2
   System::Free $R2
 FunctionEnd
