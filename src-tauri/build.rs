@@ -1,4 +1,13 @@
 fn main() {
+    // **必须显式盯住 ../dist**：tauri-build 只对 tauri.conf.json / capabilities /
+    // bundle resources 发 cargo:rerun-if-changed，不管前端产物目录（实测
+    // target/release/build/driftlet-*/output 的 directive 列表里没有 dist），而
+    // ../dist 又在包外，cargo 默认不监听。于是改了 src/js 并重新 vite build 之后，
+    // `cargo build --release` 复用缓存的构建脚本产物，链接进去的还是上一次那份
+    // 压缩资源——前端静默发旧，无任何报错（2026-12-18 实机撞中：步进器改动装到机器上
+    // 不生效，exe 内嵌 chunk 名与 dist/assets 对不上）。
+    println!("cargo:rerun-if-changed=../dist");
+
     // app 清单改由下面的 compile_for_everything 统一嵌入，这里必须让 tauri 的
     // winres 资源不再带 RT_MANIFEST——否则 bins 会吃到两份 MANIFEST/1
     // （CVTRES CVT1100「资源重复」，LNK1123）。
