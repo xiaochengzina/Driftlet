@@ -74,7 +74,7 @@ The dividing line is blunt: **if you closed this skin, would you know less, or g
 ## Requirements
 
 - Windows 10/11 (some features rely on the Win32 API)
-- Node.js
+- Node.js ≥ 22 (the `engines` field in `package.json` pins the floor; CI runs on 22)
 - Rust / Cargo (required by Tauri 2)
 - WebView2 Runtime (bundled with Win11; must be ≥ 111 — an evergreen build from March 2023 or later, the container-queries/color-mix baseline for the bundled skins. The installer auto-upgrades an older runtime on install/update; if it somehow went stale afterwards, a startup notice offers a one-click update; **fully offline machines**: the Releases page also carries a `-offline` installer with the full runtime embedded — zero network needed throughout, and an already-installed older runtime is upgraded in place from it, never touching the online updater)
 
