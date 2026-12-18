@@ -18,6 +18,10 @@
 ; inno\ChineseSimplified.isl —— 第三方贡献版（头部标注 Inno Setup 6.5.0+，
 ; 维护者 Zhenghan Yang，来源 jrsoftware/issrc 仓库 main 分支 Files/Languages/）。
 ; 本机 6.7.3 实测可编译；升级 Inno 时要重新验证兼容性。
+; 已对过的另一档：GitHub windows-latest runner 是 **6.7.1**（job 日志里的
+; "Compiler engine version"），同一份脚本 + 同一份 .isl 在 2026-12-18 首跑即编过
+; （ci.yml 的 Inno script compiles 闸），runner 上 ISCC 落在
+; C:\Program Files (x86)\Inno Setup 6\ISCC.exe。
 ;
 ; 编码口径（本机 ISCC 6.7.3 实测，别"好心"改）：这份 .isl 与上游逐字节相同
 ; （归一行尾后 sha256 前缀 bf0751fa，21516 字节），而上游自己就**不带 BOM**——
