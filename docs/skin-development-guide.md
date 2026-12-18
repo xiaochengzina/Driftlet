@@ -344,7 +344,7 @@ Declare a `settings` array in `skin.json` and the manager's "Skin Settings" tab 
 | `longtext` | Long text input | `"string"` | Multiline, ≤4000 characters |
 | `number` | Number input | `number` | `min` / `max` / `step` |
 | `slider` | Slider | `number` | `min` / `max` / `step`, defaults 0/100/1 |
-| `stepper` | Number stepper | `number` | `min` / `max` / `step`, unbounded/1 by default; −/+ buttons step the value, the button is disabled at its bound |
+| `stepper` | Number stepper | `number` | `min` / `max` / `step`, unbounded/1 by default; −/+ buttons step the value (**hold to repeat**), the button is disabled at its bound; the value itself is **typed directly** — commit on blur or Enter, out-of-range input is clamped to the bound, unparsable input reverts and saves nothing |
 | `boolean` | Toggle switch | `true / false` | |
 | `select` | Dropdown | `"a"` | Requires `options` |
 | `radio` | Mutually-exclusive switch group | `"a"` | Requires `options`; only one per group |

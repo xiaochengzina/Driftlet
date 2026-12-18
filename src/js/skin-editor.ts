@@ -457,8 +457,9 @@ export default class SkinEditor {
       const num = Number(value ?? 0);
       const min = ctrl.dataset.min === '' ? null : Number(ctrl.dataset.min);
       const max = ctrl.dataset.max === '' ? null : Number(ctrl.dataset.max);
-      const valEl = $('.cfg-step-val', ctrl);
-      if (valEl) valEl.textContent = String(num);
+      // 焦点保护：用户正在键入时不冲掉进行中的内容（与位置/尺寸输入框同纪律）
+      const valEl = $input('.cfg-step-val', ctrl);
+      if (valEl && document.activeElement !== valEl) valEl.value = String(num);
       const dec = $button('[data-dir="-1"]', ctrl);
       const inc = $button('[data-dir="1"]', ctrl);
       if (dec) dec.disabled = min != null && num <= min;
@@ -784,7 +785,8 @@ export default class SkinEditor {
               ${def.step != null ? `step="${def.step}"` : ''}></div>`;
           break;
         case 'stepper': {
-          // 数字步进器：−/＋ 按 step 增减；min/max 缺省 = 无界（与 number 的
+          // 数字步进器：−/＋ 按 step 增减（按住连发），中间值可直接键入——
+          // 失焦或 Enter 提交，越界夹取到界；min/max 缺省 = 无界（与 number 的
           // 可选边界一致，不像 slider 有 0/100 兜底），到界即禁用对应按钮
           const num = Number(value ?? def.min ?? 0);
           const step = def.step ?? 1;
@@ -795,7 +797,8 @@ export default class SkinEditor {
               data-min="${def.min ?? ''}" data-max="${def.max ?? ''}" data-step="${step}">
               <button class="cfg-step-btn" data-dir="-1" ${atMin ? 'disabled' : ''}
                 title="${t('editor.stepDecrease')}">−</button>
-              <span class="cfg-step-val">${num}</span>
+              <input class="cfg-step-val" type="text" inputmode="decimal" autocomplete="off"
+                spellcheck="false" aria-label="${escAttr(labelText)}" value="${escAttr(String(num))}">
               <button class="cfg-step-btn" data-dir="1" ${atMax ? 'disabled' : ''}
                 title="${t('editor.stepIncrease')}">+</button>
             </div></div>`;
@@ -1511,11 +1514,12 @@ export default class SkinEditor {
       });
     });
 
-    // 数字步进器：−/＋ 按 step 增减并夹取 min/max，点击即保存（控件态即时
-    // 迁移；失败由 saveCustomSetting 整页 load 回滚）。小数位跟随 step，
-    // 防 0.1+0.2 的浮点尾巴。
+    // 数字步进器：−/＋ 按 step 增减并夹取 min/max（按住连发，快速跨大跨度），
+    // 中间值可直接键入——失焦或 Enter 提交，非法输入回滚显示，越界夹取到界。
+    // 保存即时（控件态即时迁移；失败由 saveCustomSetting 整页 load 回滚）。
+    // 小数位跟随 step，防 0.1+0.2 的浮点尾巴。
     $$('.cfg-stepper', this.container).forEach(group => {
-      const valEl = $('.cfg-step-val', group);
+      const valEl = $input('.cfg-step-val', group);
       const decBtn = $button('[data-dir="-1"]', group);
       const incBtn = $button('[data-dir="1"]', group);
       const min = group.dataset.min === '' ? null : parseFloat(group.dataset.min);
@@ -1529,20 +1533,64 @@ export default class SkinEditor {
         if (m) return Number(m[1]);
         return (s.split('.')[1] || '').length;
       })();
+      // cur = 最后一次已落界的值（也是非法输入的回滚目标）
+      let cur = Number(valEl?.value) || 0;
+      const clamp = (n: number) => {
+        if (min !== null) n = Math.max(min, n);
+        if (max !== null) n = Math.min(max, n);
+        return parseFloat(n.toFixed(decimals));
+      };
       const sync = (n: number) => {
-        valEl.textContent = String(n);
+        cur = n;
+        valEl.value = String(n);
         decBtn.disabled = min !== null && n <= min;
         incBtn.disabled = max !== null && n >= max;
       };
+      const save = (n: number) => {
+        sync(n);
+        this.saveCustomSetting(group.dataset.key, n);
+      };
+      const bump = (dir: number) => {
+        const n = clamp(cur + step * dir);
+        if (n === cur) return; // 已在边界
+        save(n);
+      };
+      // 键入提交：parseFloat 失败（空串/纯文字）回滚显示，不写后端
+      const commit = () => {
+        const parsed = parseFloat(valEl.value);
+        if (!Number.isFinite(parsed)) { valEl.value = String(cur); return; }
+        const n = clamp(parsed);
+        if (n === cur) { valEl.value = String(cur); return; } // 未变（含夹取回同值）
+        save(n);
+      };
+      valEl.addEventListener('change', commit);
+      valEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); commit(); valEl.blur(); return; }
+        // 上下键 = 一次步进（text 输入框没有原生 spinner，方向键是空位）
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          bump(e.key === 'ArrowUp' ? 1 : -1);
+        }
+      });
       $$('.cfg-step-btn', group).forEach(btn => {
-        btn.addEventListener('click', () => {
-          let n = (parseFloat(valEl.textContent) || 0) + step * Number(btn.dataset.dir);
-          if (min !== null) n = Math.max(min, n);
-          if (max !== null) n = Math.min(max, n);
-          n = parseFloat(n.toFixed(decimals));
-          if (String(n) === valEl.textContent) return; // 已在边界
-          sync(n);
-          this.saveCustomSetting(group.dataset.key, n);
+        const dir = Number(btn.dataset.dir);
+        // 步进只在 pointerdown 落一次并阻止默认，避免随后的 click 重复计一步；
+        // 按住 400ms 后每 90ms 连发，松手/移出即停
+        let delay = 0;
+        let rep = 0;
+        const stop = () => { clearTimeout(delay); clearInterval(rep); delay = rep = 0; };
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          btn.focus();
+          bump(dir);
+          stop();
+          delay = setTimeout(() => { rep = setInterval(() => bump(dir), 90); }, 400);
+        });
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach((evt) =>
+          btn.addEventListener(evt, stop));
+        // 键盘操作按钮（Enter/Space）不产生 pointerdown，单独接一次步进
+        btn.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); bump(dir); }
         });
       });
     });
