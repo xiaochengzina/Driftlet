@@ -107,36 +107,42 @@ impl Op {
         match self {
             Op::Status => (
                 "",
-                "实例快照：版本、管道名、语言、已加载皮肤、命令行控制是否已开启",
+                "instance snapshot: version, pipe name, language, loaded skins, whether command-line control is on",
             ),
             Op::List => (
-                "[皮肤 id]",
-                "不带参数=皮肤清单（id/名称/版本/是否已加载）；带 id=该皮肤的设置项 schema 与有效值",
+                "[skin id]",
+                "no argument = skin list (id / name / version / loaded); with an id = that skin's setting schema and effective values",
             ),
-            Op::Load => ("<皮肤 id>", "把皮肤装到桌面上"),
-            Op::Unload => ("<皮肤 id>", "从桌面卸载皮肤"),
-            Op::Install => ("<.dskin 路径>", "安装皮肤包（路径相对你当前的工作目录）"),
-            Op::Remove => ("<皮肤 id>", "删除皮肤目录；已加载的先卸载。不可撤销"),
-            Op::ApplyLayout => ("<布局 id>", "套用命名布局方案"),
+            Op::Load => ("<skin id>", "put a skin on the desktop"),
+            Op::Unload => ("<skin id>", "take a skin off the desktop"),
+            Op::Install => (
+                "<.dskin path>",
+                "install a skin package (relative paths resolve against your current directory)",
+            ),
+            Op::Remove => (
+                "<skin id>",
+                "delete the skin folder; unload it first. Cannot be undone",
+            ),
+            Op::ApplyLayout => ("<layout id>", "apply a named layout preset"),
             Op::SetSetting => (
-                "<皮肤 id> <设置 key> <值>",
-                "改皮肤设置；值按 JSON 写（数字/布尔/数组），裸词当文本",
+                "<skin id> <setting key> <value>",
+                "change a skin setting; values are JSON (number / boolean / array), a bare word is treated as text",
             ),
             Op::BackupExport => (
-                "<目标 zip 路径>",
-                "把配置与皮肤打包导出。不可撤销（只是在磁盘新建一个文件）",
+                "<destination zip path>",
+                "export settings and skins to a zip. Cannot be undone (it only creates a file)",
             ),
             Op::BackupImport => (
-                "<备份 zip 路径>",
-                "整体覆盖当前配置与皮肤。**需二次确认**：本命令只返回包内皮肤与权限声明 + 确认 id，不执行导入。不可撤销",
+                "<backup zip path>",
+                "overwrites your current settings and skins. Requires a second step: this command only returns the package contents and a confirmation id, it does not import. Cannot be undone",
             ),
             Op::Confirm => (
-                "<确认 id>",
-                "执行上一步 backup-import 已声明、待确认的那次导入（确认 id 绑定包内容，换包即失效）",
+                "<confirmation id>",
+                "perform the backup-import declared by the previous step (the id is bound to the package content, so replacing the file voids it)",
             ),
             Op::Undo => (
-                "<undoId>",
-                "撤销上一次写操作（来自响应里的 undoId；进程内栈，重启即清空）",
+                "<undo id>",
+                "undo a previous write op (the undoId from a response; the stack is in-process and clears on restart)",
             ),
         }
     }

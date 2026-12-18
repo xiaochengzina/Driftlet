@@ -12,24 +12,25 @@ use std::path::PathBuf;
 
 use crate::skin::{loader, package};
 
-const HELP: &str = r#"driftlet pack —— 把皮肤文件夹打成 .dskin 分发包
+const HELP: &str = r#"driftlet pack -- build a skin folder into a .dskin distribution package
 
-用法：
-  driftlet.exe pack <皮肤目录> [输出目录] [选项]
+Usage:
+  driftlet.exe pack <skin folder> [output dir] [options]
 
-位置参数：
-  <皮肤目录>   含 skin.json 的皮肤文件夹（已安装的或创作者目录都行）
-  [输出目录]   默认当前目录；文件名按 <id>-<version>.dskin 生成
+Arguments:
+  <skin folder>   a folder containing skin.json (an installed skin or a source folder)
+  [output dir]    defaults to the current directory; the file is named <id>-<version>.dskin
 
-覆盖导出包 manifest 的展示字段（只影响写进 .dskin 的那份 skin.json，
-**不改磁盘上的皮肤**；空串表示删除该字段）：
-  --name <中名>        --name-en <英文名>
-  --author <作者>      --version <版本号>
-  --desc <中文简介>    --desc-en <英文简介>
+Override the display fields of the manifest inside the package (this only affects the
+skin.json written into the .dskin -- the skin on disk is never modified; an empty value
+removes the field):
+  --name <zh name>         --name-en <english name>
+  --author <author>        --version <version>
+  --desc <zh summary>      --desc-en <english summary>
 
-其它：
-  --lang <zh-CN|en>   提示信息语言，默认 zh-CN
-  -h, --help          显示本帮助
+Other:
+  --lang <zh-CN|en>   language of the packaging messages, defaults to zh-CN
+  -h, --help          show this help
 "#;
 
 /// 命中子命令时返回进程退出码；返回 None 表示不是 CLI 调用——继续走 GUI 启动
@@ -63,10 +64,12 @@ fn display_width(s: &str) -> usize {
 fn top_level_help() -> String {
     use crate::cli_proto::{Op, Tier};
     let mut out = String::from(
-        "driftlet —— 桌面皮肤/挂件平台。本可执行文件同时是 GUI 与命令行工具。\n\n\
-         打包皮肤：\n\
-         \x20 driftlet.exe pack <皮肤目录> [输出目录] [选项]    （详见 driftlet.exe pack --help）\n\n\
-         控制本机【正在运行】的实例（一行一问，进程不另起）：\n",
+        "driftlet -- a Windows desktop skin / widget platform. This executable is both \
+         the GUI app and its command-line tool.\n\n\
+         Package a skin:\n\
+         \x20 driftlet.exe pack <skin folder> [output dir] [options]\n\
+         \x20 (see: driftlet.exe pack --help)\n\n\
+         Control the running instance (one line per request, no second process starts):\n",
     );
     let rows: Vec<(String, &'static str, &str)> = Op::ALL
         .iter()
@@ -78,9 +81,9 @@ fn top_level_help() -> String {
                 format!("{} {}", op.name(), args)
             };
             let tag = if op.tier() == Tier::Write {
-                "写"
+                "write"
             } else {
-                "读"
+                "read"
             };
             (head, tag, desc)
         })
@@ -96,38 +99,78 @@ fn top_level_help() -> String {
         out.push_str(&format!("  {}{} [{}] {}\n", head, pad, tag, desc));
     }
     out.push_str(
-        "\n全局选项：\n\
-         \x20 --json              输出单行 JSON（ok / data / error.code），给脚本与 agent 用\n\
-         \x20 -h, --help          显示本帮助\n\n\
-         权限口径：\n\
-         \x20 [读] 任何时候可用；[写] 需要先在管理器「设置 → 高级」打开\n\
-         \x20 「允许命令行控制本机 Driftlet」（默认关）。开着即向本机以你的身份\n\
-         \x20 运行的任何进程开放全部写操作，含 backup-import 的整体覆盖。\n\n\
-         鉴权：启动时在配置目录写 cli.token（仅当前用户可读），每条请求带上它；\n\
-         挡的是其他登录用户与误连另一个实例，同用户进程读得到它——所以真防线是默认关。\n",
+        "\nGlobal options:\n\
+         \x20 --json              single-line JSON output (ok / data / error.code)\n\
+         \x20 -h, --help          show this help\n\n\
+         Permissions:\n\
+         \x20 [read]  always available.\n\
+         \x20 [write] requires 'Allow command-line control of this Driftlet' under\n\
+         \x20 Settings -> Advanced first (off by default). Turning it on exposes every\n\
+         \x20 write operation to any process running as you on this machine, including\n\
+         \x20 backup-import, which overwrites your settings and skins wholesale.\n\n\
+         Authentication: a cli.token is written to the config directory at startup (only\n\
+         the current user can read it) and every request must carry it. That blocks other\n\
+         logged-in users and connecting to the wrong instance -- a same-user process can\n\
+         still read it, so the real defense is the default-off switch.\n",
     );
     out
+}
+
+/// 标准输出句柄的形态。把 Win32 的 `GetFileType` 原始值折成这四档，是为了让
+/// 「该不该附加父控制台」这个判断能脱离 unsafe 上下文被单测钉住（见 tests）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StdOutKind {
+    /// 管道（`| jq`、CI 捕获、被别的进程读走）
+    Pipe,
+    /// 文件（`> out.txt`）
+    Disk,
+    /// 真控制台
+    Char,
+    /// 拿不到句柄 / 句柄无效 / 类型未知
+    Unusable,
+}
+
+/// `GetFileType` 的返回值映射（0=UNKNOWN, 1=PIPE, 2=CHAR, 3=DISK）。
+fn classify_std_out(handle_ok: bool, filetype: u32) -> StdOutKind {
+    if !handle_ok {
+        return StdOutKind::Unusable;
+    }
+    match filetype {
+        1 => StdOutKind::Pipe,
+        3 => StdOutKind::Disk,
+        2 => StdOutKind::Char,
+        _ => StdOutKind::Unusable,
+    }
+}
+
+/// 是否需要去附加父控制台：**只有确实被重定向到管道/文件时才不附**。
+///
+/// 这条判断是 1.3.0 一个实测 bug 的根：`windows_subsystem = "windows"` 的进程被
+/// 交互式 PowerShell 拉起时 `GetStdHandle` 直接失败，当时的代码把它当成"已重定向"
+/// 提前 return，于是往无效句柄写入——Rust 侧连错误都不报（诊断日志
+/// `emit→stdout err=None`），屏幕上一个字都没有、退出码还是 0。
+/// "没有句柄"和"被重定向"必须分开：前者要 `AttachConsole`，后者绝不能附
+/// （一附就绕开管道，重定向方什么也拿不到）。
+fn needs_attach(kind: StdOutKind) -> bool {
+    !matches!(kind, StdOutKind::Pipe | StdOutKind::Disk)
 }
 
 /// windows_subsystem = "windows" 的二进程默认没有控制台，直接 println 看不见。
 /// 挂到父进程（cmd / PowerShell / Windows Terminal）的控制台后再输出。
 #[cfg(target_os = "windows")]
 fn attach_console() {
-    use windows::Win32::Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
+    use windows::Win32::Storage::FileSystem::GetFileType;
     use windows::Win32::System::Console::{
         ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE, SetConsoleOutputCP,
     };
     unsafe {
-        // 标准输出已被重定向（> file、管道、CI 捕获）时**不能**附加父控制台：
-        // 一附加，写入就会绕开管道跑到控制台上，重定向方什么也拿不到。
-        let redirected = match GetStdHandle(STD_OUTPUT_HANDLE) {
-            Ok(h) => {
-                let kind = GetFileType(h);
-                kind == FILE_TYPE_PIPE || kind == FILE_TYPE_DISK
-            }
-            Err(_) => true,
-        };
-        if redirected {
+        let std_h = GetStdHandle(STD_OUTPUT_HANDLE).ok();
+        let usable = std_h.filter(|h| !h.is_invalid() && !h.0.is_null());
+        let kind = classify_std_out(
+            usable.is_some(),
+            usable.map(|h| GetFileType(h).0).unwrap_or(0),
+        );
+        if !needs_attach(kind) {
             return;
         }
         // 从资源管理器双击启动时没有父控制台，AttachConsole 失败就放弃输出，
@@ -152,7 +195,7 @@ fn emit(line: &str) {
 }
 
 fn fail(msg: &str) -> i32 {
-    emit(&format!("打包失败：{}", msg));
+    emit(&format!("packaging failed: {}", msg));
     1
 }
 
@@ -169,7 +212,7 @@ fn take_value(args: &[String], i: &mut usize, key: &str) -> Result<String, Strin
     *i += 1;
     match args.get(*i) {
         Some(v) if !v.starts_with('-') => Ok(v.clone()),
-        _ => Err(format!("{} 缺少取值", key)),
+        _ => Err(format!("{} is missing a value", key)),
     }
 }
 
@@ -189,17 +232,17 @@ fn parse(args: &[String]) -> Result<Request, String> {
             "--desc" => o.description_zh = Some(take_value(args, &mut i, a)?),
             "--desc-en" => o.description_en = Some(take_value(args, &mut i, a)?),
             "--lang" => lang = take_value(args, &mut i, a)?,
-            _ if a.starts_with('-') => return Err(format!("未知选项：{}", a)),
+            _ if a.starts_with('-') => return Err(format!("unknown option: {}", a)),
             _ => positional.push(a.to_string()),
         }
         i += 1;
     }
     if positional.is_empty() {
-        return Err(String::from("缺少皮肤目录参数"));
+        return Err(String::from("missing the skin folder argument"));
     }
     let skin_dir = PathBuf::from(&positional[0]);
     if !skin_dir.is_dir() {
-        return Err(format!("文件夹不存在：{}", skin_dir.display()));
+        return Err(format!("folder not found: {}", skin_dir.display()));
     }
     let out_dir = positional
         .get(1)
@@ -232,7 +275,7 @@ fn hints(dir: &std::path::Path) -> Vec<String> {
         .is_empty()
     {
         notes.push(String::from(
-            "警告：skin.json 未声明 version —— 发布检查清单（指南 §8）要求声明版本号",
+            "warning: skin.json declares no version -- the release checklist (guide section 8) requires one",
         ));
     }
     // min_host_version 非纯数字点分形式：安装端提示不拦截，这里同样只提示
@@ -248,7 +291,7 @@ fn hints(dir: &std::path::Path) -> Vec<String> {
             .all(|seg| !seg.is_empty() && seg.chars().all(|c| c.is_ascii_digit()));
         if !strict {
             notes.push(format!(
-                "提示：min_host_version \"{}\" 不是纯数字点分形式（如 \"1.0.5\"）",
+                "note: min_host_version \"{}\" is not a plain dotted numeric form (e.g. \"1.0.5\")",
                 mv
             ));
         }
@@ -288,12 +331,12 @@ fn hints(dir: &std::path::Path) -> Vec<String> {
         // 两真归一化：always_on_top=true 时安装端强制 on_desktop=false
         if w.always_on_top && w.on_desktop {
             ch.push(String::from(
-                "always_on_top=true ⇒ on_desktop 归一化为 false（两真归一）",
+                "always_on_top=true normalizes on_desktop to false (only one may hold)",
             ));
         }
         if !ch.is_empty() {
             notes.push(format!(
-                "提示：window 默认值超出范围，安装端加载时将归一化为：{}",
+                "note: window defaults are out of range; the install side will normalize them to: {}",
                 ch.join("、")
             ));
         }
@@ -310,7 +353,7 @@ fn run(args: &[String]) -> i32 {
                 emit(HELP);
                 return 0;
             }
-            emit(&format!("参数错误：{}", e));
+            emit(&format!("argument error: {}", e));
             emit("");
             emit(HELP);
             return 2;
@@ -328,7 +371,7 @@ fn run(args: &[String]) -> i32 {
         Some(s) if skin_schema::skin_id_shape_ok(s) => s.to_string(),
         _ => {
             return fail(
-                "skin.json 缺少合法的 id 字段（小写字母、数字、中划线，以字母或数字开头，且非 Windows 保留设备名）",
+                "skin.json has no valid id field (lowercase letters, digits and hyphens, starting with a letter or digit, and not a Windows reserved device name)",
             );
         }
     };
@@ -348,7 +391,7 @@ fn run(args: &[String]) -> i32 {
     if let Some(v) = version {
         if v.contains('/') || v.contains('\\') {
             return fail(&format!(
-                "version 不能包含 '/' 或 '\\\\'（用于输出文件名）：\"{}\"",
+                "version must not contain '/' or '\\\\' (it goes into the output file name): \"{}\"",
                 v
             ));
         }
@@ -358,16 +401,18 @@ fn run(args: &[String]) -> i32 {
         None => id.clone(),
     };
     if let Err(e) = std::fs::create_dir_all(&req.out_dir) {
-        return fail(&format!("无法创建输出目录：{}", e));
+        return fail(&format!("cannot create the output directory: {}", e));
     }
     let out = req.out_dir.join(format!("{}.dskin", base));
     match package::create_package(&req.skin_dir, &out, &req.lang, &req.overrides) {
         Ok(count) => {
             let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
-            emit(&format!("已打包 {} 个文件 → {}", count, out.display()));
-            emit(&format!("体积 {:.2} MB", size as f64 / 1048576.0));
+            emit(&format!("packed {} files -> {}", count, out.display()));
+            emit(&format!("size {:.2} MB", size as f64 / 1048576.0));
             if !req.overrides.is_empty() {
-                emit("（字段覆盖只写进包内 skin.json，磁盘上的皮肤未改动）");
+                emit(
+                    "(field overrides went into the packaged skin.json only; the skin on disk is unchanged)",
+                );
             }
             0
         }
@@ -428,13 +473,16 @@ fn control(op: &str, rest: &[String]) -> i32 {
                     .to_string(),
             );
         } else {
-            emit(&format!("失败（{}）：{}", code, msg));
+            emit(&format!("error ({}): {}", code, msg));
         }
         1
     };
 
     let Some(token) = crate::cli_server::read_token() else {
-        return report("not_running", "没有可连的 Driftlet 实例（或它尚未就绪）");
+        return report(
+            "not_running",
+            "no running Driftlet instance to connect to (or it is not ready yet)",
+        );
     };
     let req = serde_json::json!({
         "v": crate::cli_proto::PROTOCOL_VERSION,
@@ -450,14 +498,19 @@ fn control(op: &str, rest: &[String]) -> i32 {
         .open(&pipe)
     {
         Ok(f) => f,
-        Err(e) => return report("connect_failed", &format!("连不上 {}：{}", pipe, e)),
+        Err(e) => {
+            return report(
+                "connect_failed",
+                &format!("cannot connect to {}: {}", pipe, e),
+            );
+        }
     };
     if stream
         .write_all(serde_json::to_string(&req).unwrap().as_bytes())
         .and_then(|_| stream.write_all(b"\n"))
         .is_err()
     {
-        return report("write_failed", "发送请求失败");
+        return report("write_failed", "failed to send the request");
     }
     // 服务端答完即 DisconnectNamedPipe：对端会拿到 ERROR_BROKEN_PIPE，
     // 那是**流结束**而不是失败，必须按 EOF 收尾（read_to_end 会把它当 Err）
@@ -486,13 +539,16 @@ fn control(op: &str, rest: &[String]) -> i32 {
     drop(stream);
     if let Some(e) = read_err {
         if !buf.contains(&b'\n') {
-            return report("read_failed", &format!("读取响应失败：{}", e));
+            return report(
+                "read_failed",
+                &format!("failed to read the response: {}", e),
+            );
         }
     }
     let buf = String::from_utf8_lossy(&buf).to_string();
     let line = buf.lines().next().unwrap_or("").to_string();
     let Ok(resp) = serde_json::from_str::<serde_json::Value>(&line) else {
-        return report("bad_response", &format!("响应不是 JSON：{}", line));
+        return report("bad_response", &format!("response is not JSON: {}", line));
     };
     let ok = resp["ok"].as_bool() == Some(true);
     if json_out {
@@ -502,7 +558,7 @@ fn control(op: &str, rest: &[String]) -> i32 {
     } else {
         let c = resp["error"]["code"].as_str().unwrap_or("error");
         let m = resp["error"]["message"].as_str().unwrap_or("");
-        emit(&format!("失败（{}）：{}", c, m));
+        emit(&format!("error ({}): {}", c, m));
         // confirm_required 的 data 才是这一步的目的（包内皮肤与权限声明）——
         // 只打 message 等于把「先看声明」又变回看不见
         if c == crate::cli_proto::code::CONFIRM_REQUIRED && resp["data"].is_object() {
@@ -514,7 +570,9 @@ fn control(op: &str, rest: &[String]) -> i32 {
 
 /// `confirm_required` 的人读排版：逐皮肤列敏感权限声明，与安装/导入向导同一口径。
 fn pretty_declare(data: &serde_json::Value) -> String {
-    let mut out = String::from("包内皮肤（敏感权限声明，安装向导同款）：\n");
+    let mut out = String::from(
+        "Skins in the package (sensitive permission declarations, same as the install wizard):\n",
+    );
     match data["skins"].as_array() {
         Some(items) if !items.is_empty() => {
             for s in items {
@@ -533,17 +591,17 @@ fn pretty_declare(data: &serde_json::Value) -> String {
                     s["id"].as_str().unwrap_or("?"),
                     ver,
                     if perms.is_empty() {
-                        "（无敏感权限）".to_string()
+                        "(no sensitive permissions)".to_string()
                     } else {
                         perms
                     }
                 ));
             }
         }
-        _ => out.push_str("  （包内没有皮肤）\n"),
+        _ => out.push_str("  (the package contains no skins)\n"),
     }
     if let Some(v) = data["backupAppVersion"].as_str() {
-        out.push_str(&format!("备份来源版本：{}\n", v));
+        out.push_str(&format!("backup created by: {}\n", v));
     }
     out
 }
@@ -577,7 +635,9 @@ fn pretty(v: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{absolutize_first_arg, display_width, top_level_help};
+    use super::{
+        absolutize_first_arg, classify_std_out, display_width, needs_attach, top_level_help,
+    };
 
     /// 路径参数按客户端 CWD 展开：服务端进程的 CWD 不是用户 shell 的。
     #[test]
@@ -612,5 +672,25 @@ mod tests {
         for op in crate::cli_proto::Op::ALL {
             assert!(help.contains(op.name()), "--help 漏了 op: {}", op.name());
         }
+    }
+
+    /// 控制台接管的判据（1.3.0 实机 bug 的根）：**拿不到标准句柄不算重定向**。
+    /// 判成重定向会提前 return，于是往无效句柄写、Rust 侧连错误都不报，
+    /// 交互式 PowerShell 里一个字都不出、退出码还是 0。
+    #[test]
+    fn dead_std_handle_is_not_treated_as_redirection() {
+        use super::StdOutKind::*;
+        // 管道 / 文件：已重定向，绝不附加父控制台（一附写入就绕开管道）
+        assert_eq!(classify_std_out(true, 1), Pipe);
+        assert_eq!(classify_std_out(true, 3), Disk);
+        assert!(!needs_attach(Pipe));
+        assert!(!needs_attach(Disk));
+        // 真控制台
+        assert_eq!(classify_std_out(true, 2), Char);
+        assert!(needs_attach(Char));
+        // 拿不到句柄（GUI 子系统进程被交互式终端拉起）与类型未知：都要去附
+        assert_eq!(classify_std_out(false, 0), Unusable);
+        assert_eq!(classify_std_out(true, 0), Unusable);
+        assert!(needs_attach(Unusable));
     }
 }

@@ -259,7 +259,10 @@ fn take_confirm(id: &str) -> Result<PendingConfirm, String> {
     st.retain(|(_, p)| p.expires > now);
     match st.iter().position(|(i, _)| i == id) {
         Some(idx) => Ok(st.remove(idx).1),
-        None => Err("确认 id 不存在、已过期或已被使用；请重新执行 backup-import".to_string()),
+        None => Err(
+            "confirmation id not found, already used, or expired - run backup-import again"
+                .to_string(),
+        ),
     }
 }
 
@@ -332,9 +335,9 @@ fn arg_summary(args: &serde_json::Value) -> String {
                     n.to_string()
                 })
                 .collect();
-            format!("{} 项，长度 {}", list.len(), lens.join("/"))
+            format!("{} arg(s), lengths {}", list.len(), lens.join("/"))
         }
-        None => "非数组".to_string(),
+        None => "not an array".to_string(),
     }
 }
 
@@ -342,13 +345,18 @@ fn arg_summary(args: &serde_json::Value) -> String {
 pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
     let req: cli_proto::Request = match serde_json::from_str(line) {
         Ok(r) => r,
-        Err(_) => return Response::err(code::BAD_REQUEST, "请求不是一行合法 JSON"),
+        Err(_) => {
+            return Response::err(
+                code::BAD_REQUEST,
+                "request is not a single line of valid JSON",
+            );
+        }
     };
     if req.v != cli_proto::PROTOCOL_VERSION {
         return Response::err(
             code::BAD_REQUEST,
             format!(
-                "协议版本不匹配：期望 {}，收到 {}",
+                "protocol version mismatch: expected {}, got {}",
                 cli_proto::PROTOCOL_VERSION,
                 req.v
             ),
@@ -357,7 +365,7 @@ pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
     if req.token != token {
         return Response::err(
             code::BAD_TOKEN,
-            "实例令牌不符（可能连到了另一个 Driftlet 实例）",
+            "instance token mismatch (you may be talking to a different Driftlet instance)",
         );
     }
     // 写操作留审计痕迹，**必须 Warn 级**：app_log 只把 Warn 及以上 push 进日志
@@ -369,13 +377,13 @@ pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
     }
     let Some(op) = Op::parse(&req.op) else {
         log::warn!("cli: rejected unknown op {:?}", req.op);
-        return Response::err(code::UNKNOWN_OP, format!("未知命令：{}", req.op));
+        return Response::err(code::UNKNOWN_OP, format!("unknown command: {}", req.op));
     };
     if op.tier() == Tier::Write && !control_enabled(app) {
         log::warn!("cli: write op {} refused — control disabled", op.name());
         return Response::err(
             code::CONTROL_DISABLED,
-            "命令行控制未开启：在管理器「设置 → 高级」里打开「允许命令行控制本机 Driftlet」",
+            "command-line control is off: enable 'Allow command-line control of this Driftlet' in the manager under Settings -> Advanced",
         );
     }
     dispatch(app, op, req.args)
@@ -423,7 +431,7 @@ fn list(app: &AppHandle, args: serde_json::Value) -> Response {
 
     if let Some(sid) = want {
         let Some(skin) = scanned.iter().find(|s| s.id == sid) else {
-            return Response::err(code::BAD_REQUEST, format!("没有皮肤 '{}'", sid));
+            return Response::err(code::BAD_REQUEST, format!("no skin '{}'", sid));
         };
         let overrides = crate::skin::settings::load_skin_settings(&skin.directory);
         let mut effective =
@@ -486,7 +494,10 @@ fn skin_toggle(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
         .and_then(|a| a.first())
         .and_then(|v| v.as_str())
     else {
-        return Response::err(code::BAD_REQUEST, format!("{} 需要皮肤 id 参数", op.name()));
+        return Response::err(
+            code::BAD_REQUEST,
+            format!("{} needs a skin id argument", op.name()),
+        );
     };
     let is_load = matches!(op, Op::Load);
     let res = if is_load {
@@ -558,14 +569,17 @@ fn set_setting(app: &AppHandle, args: serde_json::Value) -> Response {
     let Some(list) = args.as_array().filter(|a| a.len() >= 3) else {
         return Response::err(
             code::BAD_REQUEST,
-            "set-setting 需要三个参数：<皮肤 id> <设置 key> <值>",
+            "set-setting needs three arguments: <skin id> <setting key> <value>",
         );
     };
     let (Some(sid), Some(key)) = (list[0].as_str(), list[1].as_str()) else {
-        return Response::err(code::BAD_REQUEST, "皮肤 id 与设置 key 必须是字符串");
+        return Response::err(code::BAD_REQUEST, "skin id and setting key must be strings");
     };
     let Some(raw) = list[2].as_str() else {
-        return Response::err(code::BAD_REQUEST, "值请以字符串参数给出");
+        return Response::err(
+            code::BAD_REQUEST,
+            "the value must be given as a string argument",
+        );
     };
     // 每个候选各自试；失败时保留**最后**一次的报错——它对应更宽松的文本解释，
     // 对用户更有指示性（"需要数字" 比 "需要字符串" 更接近真实原因）
@@ -606,10 +620,13 @@ fn install(app: &AppHandle, args: serde_json::Value) -> Response {
         .and_then(|a| a.first())
         .and_then(|v| v.as_str())
     else {
-        return Response::err(code::BAD_REQUEST, "install 需要 .dskin 文件路径");
+        return Response::err(code::BAD_REQUEST, "install needs the path to a .dskin file");
     };
     if !std::path::Path::new(path).is_file() {
-        return Response::err(code::BAD_REQUEST, format!("找不到皮肤包：{}", path));
+        return Response::err(
+            code::BAD_REQUEST,
+            format!("skin package not found: {}", path),
+        );
     }
     let res = tauri::async_runtime::block_on(crate::commands::install_skin_package_impl(
         app.clone(),
@@ -636,7 +653,7 @@ fn remove(app: &AppHandle, args: serde_json::Value) -> Response {
         .and_then(|a| a.first())
         .and_then(|v| v.as_str())
     else {
-        return Response::err(code::BAD_REQUEST, "remove 需要皮肤 id");
+        return Response::err(code::BAD_REQUEST, "remove needs a skin id");
     };
     let res = tauri::async_runtime::block_on(crate::commands::remove_skin_impl(
         app.clone(),
@@ -657,7 +674,7 @@ fn apply_layout(app: &AppHandle, args: serde_json::Value) -> Response {
         .and_then(|a| a.first())
         .and_then(|v| v.as_str())
     else {
-        return Response::err(code::BAD_REQUEST, "apply-layout 需要布局方案 id");
+        return Response::err(code::BAD_REQUEST, "apply-layout needs a layout preset id");
     };
     let snapshot = {
         let state = app.state::<crate::AppState>();
@@ -669,7 +686,10 @@ fn apply_layout(app: &AppHandle, args: serde_json::Value) -> Response {
             .iter()
             .any(|l| l.id == lid);
         if !exists {
-            return Response::err(code::BAD_REQUEST, format!("布局方案「{}」不存在", lid));
+            return Response::err(
+                code::BAD_REQUEST,
+                format!("layout preset \"{}\" does not exist", lid),
+            );
         }
         crate::commands::snapshot_current_layout(&state)
     };
@@ -703,7 +723,10 @@ fn backup_export(app: &AppHandle, args: serde_json::Value) -> Response {
         .and_then(|a| a.first())
         .and_then(|v| v.as_str())
     else {
-        return Response::err(code::BAD_REQUEST, "backup-export 需要目标 zip 路径");
+        return Response::err(
+            code::BAD_REQUEST,
+            "backup-export needs a destination zip path",
+        );
     };
     let path = std::path::Path::new(dest);
     // 只挡明显的误用：扩展名与父目录存在。路径本身由用户自己给，
@@ -713,10 +736,16 @@ fn backup_export(app: &AppHandle, args: serde_json::Value) -> Response {
         .map(|e| !e.eq_ignore_ascii_case("zip"))
         .unwrap_or(true)
     {
-        return Response::err(code::BAD_REQUEST, "备份目标必须是 .zip 文件");
+        return Response::err(
+            code::BAD_REQUEST,
+            "the backup destination must be a .zip file",
+        );
     }
     if !path.parent().is_some_and(|p| p.exists()) {
-        return Response::err(code::BAD_REQUEST, "备份目标所在目录不存在");
+        return Response::err(
+            code::BAD_REQUEST,
+            "the directory for the backup destination does not exist",
+        );
     }
     let res =
         tauri::async_runtime::block_on(crate::commands::export_backup_to(app, dest.to_string()));
@@ -736,11 +765,11 @@ fn backup_export(app: &AppHandle, args: serde_json::Value) -> Response {
 fn backup_import(app: &AppHandle, args: serde_json::Value) -> Response {
     use tauri::Manager;
     let Some(src) = first_str(&args) else {
-        return Response::err(code::BAD_REQUEST, "backup-import 需要备份 zip 路径");
+        return Response::err(code::BAD_REQUEST, "backup-import needs a backup zip path");
     };
     let path = std::path::PathBuf::from(src);
     if !path.is_file() {
-        return Response::err(code::BAD_REQUEST, format!("找不到备份文件：{}", src));
+        return Response::err(code::BAD_REQUEST, format!("backup file not found: {}", src));
     }
     let lang = app.state::<crate::AppState>().lang();
     // 先解包校验：包本身不合法就没必要走确认这一步
@@ -767,8 +796,9 @@ fn backup_import(app: &AppHandle, args: serde_json::Value) -> Response {
     Response::err_with_data(
         code::CONFIRM_REQUIRED,
         format!(
-            "备份导入会整体覆盖当前配置与皮肤（含 {} 个皮肤），未执行。\
-             确认无误后再发一次：driftlet.exe confirm {}",
+            "backup import would overwrite your current settings and skins \
+             ({} skins in the package) - nothing was imported. To proceed, run: \
+             driftlet.exe confirm {}",
             skins.len(),
             id
         ),
@@ -788,7 +818,7 @@ fn confirm(app: &AppHandle, args: serde_json::Value) -> Response {
     let Some(id) = first_str(&args) else {
         return Response::err(
             code::BAD_REQUEST,
-            "confirm 需要 backup-import 返回的确认 id",
+            "confirm needs the confirmation id returned by backup-import",
         );
     };
     let pending = match take_confirm(id) {
@@ -798,13 +828,13 @@ fn confirm(app: &AppHandle, args: serde_json::Value) -> Response {
     if !pending.path.is_file() {
         return Response::err(
             code::EXEC_FAILED,
-            "待确认的备份文件已不在原路径，导入未执行",
+            "the pending backup file is no longer at that path - nothing was imported",
         );
     }
     match crate::update::sha256_file(&pending.path) {
         Ok(d) if d != pending.digest => Response::err(
             code::EXEC_FAILED,
-            "备份文件在确认前被替换过（内容哈希不一致），导入未执行——请重新 backup-import",
+            "the backup file changed before confirmation (content hash mismatch) - nothing was imported; run backup-import again",
         ),
         Ok(_) => {
             let target = pending.path.display().to_string();
@@ -848,7 +878,7 @@ fn undo(app: &AppHandle, args: serde_json::Value) -> Response {
     let Some(id) = first_u64(&args) else {
         return Response::err(
             code::BAD_REQUEST,
-            "undo 需要撤销 id（来自上一次写操作响应里的 undoId）",
+            "undo needs an undo id (from the undoId of a previous write response)",
         );
     };
     match tauri::async_runtime::block_on(undo_action(app, id)) {
