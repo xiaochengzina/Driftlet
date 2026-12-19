@@ -577,6 +577,9 @@ fn pretty_data(data: &serde_json::Value) -> String {
     if data["skins"].is_array() {
         return pretty_skins(data);
     }
+    if data["entries"].is_array() {
+        return pretty_logs(data);
+    }
     pretty(data)
 }
 
@@ -678,6 +681,74 @@ fn pretty_skin(data: &serde_json::Value) -> String {
         head.push_str(&format!("\n{}", table(&all)));
     }
     head
+}
+
+/// `logs`：一行一条。时间只给**距今多久**——环形缓冲按进程存活期算，绝对时刻
+/// 要引时区/日历换算（宿主刻意不依赖 chrono），而 agent 关心的是「这条是不是
+/// 我刚那一下触发的」。
+fn pretty_logs(data: &serde_json::Value) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let rows: Vec<Vec<String>> = data["entries"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|e| {
+                    vec![
+                        age_of(now, e["tsMs"].as_u64().unwrap_or(0)),
+                        cell(&e["level"]).to_uppercase(),
+                        cell(&e["source"]),
+                        cell(&e["message"]).replace(['\n', '\r'], " "),
+                    ]
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut all = vec![vec![
+        String::from("AGE"),
+        String::from("LEVEL"),
+        String::from("SOURCE"),
+        String::from("MESSAGE"),
+    ]];
+    all.extend(rows);
+    let dropped = data["droppedOlder"].as_u64().unwrap_or(0);
+    let mut out = if data["entries"].as_array().map(|a| a.is_empty()) == Some(true) {
+        String::from(
+            "log buffer is empty (backend lines need Warn or above; skin console output needs the skin to have logged)",
+        )
+    } else {
+        format!(
+            "{} line(s){}
+{}",
+            data["count"].as_u64().unwrap_or(0),
+            if dropped > 0 {
+                format!(", {} older dropped (raise <count> or use --json)", dropped)
+            } else {
+                String::new()
+            },
+            table(&all)
+        )
+    };
+    out.push_str(&format!(
+        "
+newest seq: {}",
+        data["newestSeq"]
+    ));
+    out
+}
+
+/// 距今多久的粗粒度写法（秒 / 分 / 时 / 天四档，够排障定位）。
+fn age_of(now_ms: u64, ts_ms: u64) -> String {
+    let secs = now_ms.saturating_sub(ts_ms) / 1000;
+    match secs {
+        0..=59 => format!("{}s", secs),
+        60..=3599 => format!("{}m{}s", secs / 60, secs % 60),
+        3600..=86399 => format!("{}h{}m", secs / 3600, (secs % 3600) / 60),
+        _ => format!("{}d{}h", secs / 86400, (secs % 86400) / 3600),
+    }
 }
 
 /// `list`：一行一个皮肤。
@@ -783,7 +854,7 @@ fn pretty(v: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        absolutize_first_arg, classify_std_out, display_width, needs_attach, pretty_data,
+        absolutize_first_arg, age_of, classify_std_out, display_width, needs_attach, pretty_data,
         top_level_help,
     };
 
@@ -892,6 +963,46 @@ mod tests {
             "版本号列没对齐: {out}"
         );
         assert_eq!(col_of(rows[0], "中文皮肤名"), col_of(rows[1], "x"));
+    }
+
+    /// `logs` 的人读表：AGE / LEVEL / SOURCE / MESSAGE 一行一条，消息里的换行
+    /// 压成空格（一条堆栈不该把表冲成七行）。
+    #[test]
+    fn log_rows_render_as_a_table() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let data = serde_json::json!({
+            "count": 2,
+            "newestSeq": 9,
+            "droppedOlder": 3,
+            "entries": [
+                {"seq":8,"tsMs":now - 75_000,"level":"error","source":"skin:demo","message": ("line1\nline2")},
+                {"seq":9,"tsMs":now - 2_000,"level":"warn","source":"backend","message":"boom"}
+            ]
+        });
+        let out = pretty_data(&data);
+        assert!(out.contains("2 line(s)"), "{}", out);
+        assert!(out.contains("3 older dropped"), "{}", out);
+        assert!(out.contains("newest seq: 9"), "{}", out);
+        let line = out.lines().find(|l| l.contains("skin:demo")).unwrap();
+        assert!(
+            line.contains("line1 line2") && !line.contains("line1\nline2"),
+            "{line}"
+        );
+        assert!(line.contains("ERROR"), "{line}");
+        // 75 秒前 → 分档（跨机器计时有毫秒级抖动，只断言出现分档单位）
+        assert!(line.contains('m'), "{line}");
+        assert!(
+            out.lines().any(|l| l.trim_start().starts_with("AGE")),
+            "{out}"
+        );
+        // 空缓冲要说清为什么可能是空的，而不是打一张空表
+        let empty = serde_json::json!({"count":0,"newestSeq":0,"droppedOlder":0,"entries":[]});
+        assert!(pretty_data(&empty).contains("log buffer is empty"), "{out}");
+        assert_eq!(age_of(10_000, 0), "10s");
+        assert_eq!(age_of(10_000, 10_000), "0s");
     }
 
     /// 控制台接管的判据（1.3.0 实机 bug 的根）：**拿不到标准句柄不算重定向**。

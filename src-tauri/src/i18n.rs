@@ -174,6 +174,7 @@ pub enum Key {
     CliUndoSetting,
     CliUndoRemoved,
     CliUndoLayout,
+    CliUndoWindow,
 }
 
 /// Look up `key` in the dictionary for `lang` (unknown → zh-CN).
@@ -355,6 +356,7 @@ fn zh(key: Key) -> &'static str {
         Key::CliUndoSetting => "已恢复皮肤 '{}' 的设置 '{}'（回到改动前的值）",
         Key::CliUndoRemoved => "已删除刚安装的皮肤 {}",
         Key::CliUndoLayout => "已恢复改动前的桌面布置（{} 个皮肤）",
+        Key::CliUndoWindow => "已恢复 {} 改动前的窗口配置",
     }
 }
 
@@ -523,6 +525,7 @@ fn en(key: Key) -> &'static str {
         Key::CliUndoSetting => "Restored skin '{}' setting '{}' to its previous value",
         Key::CliUndoRemoved => "Removed the just-installed skin {}",
         Key::CliUndoLayout => "Restored the previous desktop arrangement ({} skins)",
+        Key::CliUndoWindow => "Restored the previous window config of {}",
     }
 }
 
@@ -658,6 +661,7 @@ mod tests {
             Key::CliUndoSetting,
             Key::CliUndoRemoved,
             Key::CliUndoLayout,
+            Key::CliUndoWindow,
         ] {
             assert_eq!(
                 count(zh(key)),

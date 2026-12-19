@@ -195,6 +195,12 @@ pub enum Inverse {
     RemoveSkin(String),
     /// 撤销一次套用布局：把「套用之前现场捕获的那份布置」再应用一次。
     ApplyLayout(crate::skin::types::LayoutPreset),
+    /// 撤销一次窗口配置改动：把改前**那几个键**的原值回填（键写法跟着用户当时
+    /// 写的走，`placement` 与 `always_on_top` 不会同时进 patch 而自相矛盾）。
+    SetWindow {
+        skin: String,
+        prev: serde_json::Map<String, serde_json::Value>,
+    },
 }
 
 /// 撤销栈只在进程内有效（应用重启即清空）：CLI 的写操作是即时可见的桌面变化，
@@ -316,6 +322,8 @@ pub async fn undo_action(app: &tauri::AppHandle, id: u64) -> Result<String, Stri
                 .await
                 .map(|_| crate::i18n::trf(&lang, crate::i18n::Key::CliUndoLayout, &[&n]))
         }
+        Inverse::SetWindow { skin, prev } => crate::skin_api::apply_window_patch(app, &skin, &prev)
+            .map(|_| crate::i18n::trf(&lang, crate::i18n::Key::CliUndoWindow, &[&skin])),
     };
     res
 }
@@ -403,6 +411,9 @@ fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
         Op::List => list(app, args),
         Op::Load | Op::Unload => skin_toggle(app, op, args),
         Op::SetSetting => set_setting(app, args),
+        Op::Window => window(app, args),
+        Op::SetWindow => set_window(app, args),
+        Op::Logs => logs(app, args),
         Op::Install => install(app, args),
         Op::Remove => remove(app, args),
         Op::ApplyLayout => apply_layout(app, args),
@@ -633,6 +644,34 @@ fn set_setting(app: &AppHandle, args: serde_json::Value) -> Response {
             }
             Err(e) => last_err = e,
         }
+    }
+    // 撞上宿主窗口属性名时指路。原文「皮肤 'x' 没有设置项 'always_on_top'」会把
+    // 作者推向「那我在 skin.json 里加一个重复设置项吧」——置顶、透明度、位置尺寸
+    // 本来就是宿主通用能力，不该由皮肤重新声明（1.3.0 实测踩点）。
+    // 走到这里说明该 key 确实没在 manifest 里声明过（声明了就成功了），指路不会错。
+    const HOST_WINDOW_KEYS: &[&str] = &[
+        "always_on_top",
+        "on_desktop",
+        "placement",
+        "opacity",
+        "click_through",
+        "position_locked",
+        "resizable",
+        "zoom",
+        "edge_snap",
+        "snap_gap",
+        "x",
+        "y",
+        "width",
+        "height",
+    ];
+    if HOST_WINDOW_KEYS.contains(&key) {
+        return Response::err(
+            code::EXEC_FAILED,
+            format!(
+                "{last_err} — \"{key}\" is a host window property, not a skin setting:                  change it with `driftlet.exe set-window {sid} {key}=<value>`                  (only keys declared in skin.json go through set-setting)"
+            ),
+        );
     }
     Response::err(code::EXEC_FAILED, last_err)
 }
@@ -891,11 +930,189 @@ fn first_str(args: &serde_json::Value) -> Option<&str> {
 /// 取首个参数并按 u64 读。客户端把位置参数一律作为 JSON 字符串发出
 /// （cli.rs::control），所以先按字符串解析，再兼容直接写数字的请求。
 fn first_u64(args: &serde_json::Value) -> Option<u64> {
-    args.as_array().and_then(|a| a.first()).and_then(|v| {
+    u64_at(args, 0)
+}
+
+/// 第 `idx` 个位置参数取 u64（客户端一律发字符串数组，两种形态都收）。
+fn u64_at(args: &serde_json::Value, idx: usize) -> Option<u64> {
+    args.as_array().and_then(|a| a.get(idx)).and_then(|v| {
         v.as_str()
             .and_then(|s| s.parse::<u64>().ok())
             .or_else(|| v.as_u64())
     })
+}
+
+/// `window <skin id>`：读窗口配置。键与 `set-window` 一致（读到的词就能写回去）。
+fn window(app: &AppHandle, args: serde_json::Value) -> Response {
+    let Some(sid) = first_str(&args) else {
+        return Response::err(code::BAD_REQUEST, "window needs a skin id");
+    };
+    match crate::skin_api::window_config_of(app, sid) {
+        Ok(info) => match serde_json::to_value(&info) {
+            Ok(v) => Response::ok(v),
+            Err(e) => Response::err(
+                code::EXEC_FAILED,
+                format!("cannot read the window config: {e}"),
+            ),
+        },
+        // 皮肤不存在 / 参数不对都算请求问题，不是执行失败
+        Err(e) => Response::err(code::BAD_REQUEST, e),
+    }
+}
+
+/// 把改前的窗口配置折成「只含被改的那几个键」的 patch，供撤销回填。
+fn prev_window_patch(
+    info: &crate::skin_api::SkinWindowConfigInfo,
+    keys: &[String],
+) -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::json;
+    let mut out = serde_json::Map::new();
+    for k in keys {
+        let v = match k.as_str() {
+            "opacity" => json!(info.opacity),
+            "zoom" => json!(info.zoom),
+            "click_through" => json!(info.click_through),
+            "position_locked" => json!(info.position_locked),
+            "resizable" => json!(info.resizable),
+            "edge_snap" => json!(info.edge_snap),
+            "snap_gap" => json!(info.snap_gap),
+            // x/y 是 Option：None = 从没落过位置（由宿主自动摆放）。改前是 None 时
+            // 撤销没法把「未定位」写回去（patch 通道只收数字），就留着改后的位置，
+            // 比塞个 null 进去让整个 patch 被拒诚实。
+            "x" => match info.x {
+                Some(v) => json!(v),
+                None => continue,
+            },
+            "y" => match info.y {
+                Some(v) => json!(v),
+                None => continue,
+            },
+            "width" => json!(info.width),
+            "height" => json!(info.height),
+            "always_on_top" => json!(info.always_on_top),
+            "on_desktop" => json!(info.on_desktop),
+            // 宿只有两态，读到的两个布尔折回 placement
+            "placement" => json!(if info.always_on_top { "top" } else { "desktop" }),
+            _ => continue,
+        };
+        out.insert(k.clone(), v);
+    }
+    out
+}
+
+/// `set-window` 的 `key=value` 参数解析（纯函数，便于单测）。值先按 JSON 解释
+/// （`true` / `100` / `0.8`），落不下的当文本——与 `set-setting` 同口径；键的
+/// 合法集与取值范围由 `apply_window_patch` 那侧校验，这里只管形状。
+fn parse_key_values(
+    items: &[serde_json::Value],
+    sid: &str,
+) -> Result<(serde_json::Map<String, serde_json::Value>, Vec<String>), String> {
+    let mut patch = serde_json::Map::new();
+    let mut wrote: Vec<String> = Vec::new();
+    for item in items {
+        let Some(text) = item.as_str() else {
+            return Err("each key=value must be a string argument".to_string());
+        };
+        let Some((key, raw)) = text.split_once('=') else {
+            return Err(format!(
+                "expected key=value, got \"{text}\" (see: driftlet.exe window \"{sid}\")"
+            ));
+        };
+        let key = key.trim().to_string();
+        if patch.contains_key(&key) {
+            return Err(format!("key given twice: \"{key}\""));
+        }
+        let value = serde_json::from_str::<serde_json::Value>(raw.trim())
+            .unwrap_or_else(|_| serde_json::Value::String(raw.trim().to_string()));
+        patch.insert(key.clone(), value);
+        wrote.push(key);
+    }
+    if patch.is_empty() {
+        return Err(
+            "set-window needs at least one key=value pair (see: driftlet.exe window <skin id>)"
+                .to_string(),
+        );
+    }
+    Ok((patch, wrote))
+}
+
+/// `set-window <skin id> <key=value> [...]`：改窗口配置。走皮肤通道同一套
+/// 校验与应用（`apply_window_patch`），所以键、取值范围、两态层级口径完全一致；
+/// 任一键不合法整个改动不落地。
+fn set_window(app: &AppHandle, args: serde_json::Value) -> Response {
+    let Some(list) = args.as_array() else {
+        return Response::err(
+            code::BAD_REQUEST,
+            "set-window needs: <skin id> <key=value> [key=value ...]",
+        );
+    };
+    let Some(sid) = list.first().and_then(|v| v.as_str()) else {
+        return Response::err(code::BAD_REQUEST, "skin id must be a string");
+    };
+    let (patch, wrote) = match parse_key_values(&list[1..], sid) {
+        Ok(v) => v,
+        Err(e) => return Response::err(code::BAD_REQUEST, e),
+    };
+    // 撤销项在应用**之前**取：改完就读不到改前值了
+    let prev = match crate::skin_api::window_config_of(app, sid) {
+        Ok(info) => prev_window_patch(&info, &wrote),
+        Err(e) => return Response::err(code::BAD_REQUEST, e),
+    };
+    match crate::skin_api::apply_window_patch(app, sid, &patch) {
+        Ok(()) => {
+            let undo_id = Some(push_undo(Inverse::SetWindow {
+                skin: sid.to_string(),
+                prev,
+            }));
+            ok_action(
+                app,
+                Op::SetWindow,
+                sid,
+                undo_id,
+                serde_json::json!({ "changed": wrote }),
+            )
+        }
+        Err(e) => Response::err(code::EXEC_FAILED, e),
+    }
+}
+
+/// `logs [count] [after-seq]`：读内存日志环形缓冲（后端 Warn+ 与皮肤
+/// console/异常上报都在里面）。皮肤侧报错只进这个缓冲，命令行读不到就等于
+/// agent 永远无法自证「没报错」——以前只能挂 CDP 取证（1.3.0 实测缺口）。
+/// 档位是 Write（见 cli_proto::Op::Logs.tier 的理由）。
+const LOGS_DEFAULT_ROWS: usize = 50;
+const LOGS_MAX_ROWS: usize = 500;
+
+/// 读缓冲并分页（判据见上方的 `logs` 说明块）。
+fn logs(app: &AppHandle, args: serde_json::Value) -> Response {
+    let _ = app;
+    let want = u64_at(&args, 0)
+        .map(|v| v as usize)
+        .unwrap_or(LOGS_DEFAULT_ROWS)
+        .clamp(1, LOGS_MAX_ROWS);
+    // after-seq 让 agent 增量轮询：上一次答里的 newestSeq 原样传回来即可
+    let after = u64_at(&args, 1).unwrap_or(0);
+    let all = crate::app_log::entries();
+    let newest = all.last().map(|e| e.seq).unwrap_or(0);
+    let fresh: Vec<&crate::app_log::LogEntry> = all.iter().filter(|e| e.seq > after).collect();
+    // 取最新 want 条，但按时间正序输出（agent 顺着读就是事件顺序）
+    let skipped = fresh.len().saturating_sub(want);
+    let page: Vec<&crate::app_log::LogEntry> = fresh.into_iter().skip(skipped).collect();
+    Response::ok(serde_json::json!({
+        "count": page.len(),
+        "newestSeq": newest,
+        "droppedOlder": skipped,
+        "entries": page
+            .iter()
+            .map(|e| serde_json::json!({
+                "seq": e.seq,
+                "tsMs": e.ts_ms,
+                "level": e.level,
+                "source": e.source,
+                "message": e.message,
+            }))
+            .collect::<Vec<_>>(),
+    }))
 }
 
 /// `undo`：按 id 执行逆操作。
@@ -1037,6 +1254,81 @@ mod tests {
         assert_eq!(first_u64(&json!(["x"])), None);
         assert_eq!(first_u64(&json!(["-1"])), None);
         assert_eq!(first_u64(&serde_json::Value::Null), None);
+    }
+
+    /// `set-window` 的参数形状：值先按 JSON 解释，落不下的当文本。
+    #[test]
+    fn set_window_parses_key_value_pairs() {
+        use serde_json::json;
+        let v = |items: &[&str]| {
+            parse_key_values(&items.iter().map(|s| json!(s)).collect::<Vec<_>>(), "demo")
+        };
+        let (patch, wrote) = v(&[
+            "always_on_top=true",
+            "x=-40",
+            "opacity=0.8",
+            "placement=top",
+        ])
+        .unwrap();
+        assert_eq!(patch["always_on_top"], json!(true));
+        assert_eq!(patch["x"], json!(-40));
+        assert_eq!(patch["opacity"], json!(0.8));
+        assert_eq!(patch["placement"], json!("top"));
+        // 顺序原样保留，供 changed 回显
+        assert_eq!(wrote, vec!["always_on_top", "x", "opacity", "placement"]);
+        // 裸词当文本（值类型由 apply 那侧校验）
+        let (patch, _) = v(&["edge_snap=yes"]).unwrap();
+        assert_eq!(patch["edge_snap"], json!("yes"));
+        // 形状问题各有明确报法，且都指回 window 这条读命令
+        assert!(v(&["always_on_top"]).unwrap_err().contains("key=value"));
+        assert!(v(&["x=1", "x=2"]).unwrap_err().contains("twice"));
+        assert!(v(&[]).unwrap_err().contains("at least one"));
+        assert!(
+            v(&["x=1"])
+                .map(|(p, _)| p["x"] == json!(1))
+                .unwrap_or(false)
+        );
+    }
+
+    /// 撤销项只带**被改的那几个键**：整份配置回填会把没动的键也重写一遍，
+    /// 还会把 placement 与两个别名同时塞进 patch 触发冲突拒绝。
+    #[test]
+    fn undo_patch_carries_only_touched_keys() {
+        let info = crate::skin_api::SkinWindowConfigInfo {
+            loaded: true,
+            opacity: 0.9,
+            always_on_top: true,
+            on_desktop: false,
+            click_through: false,
+            position_locked: false,
+            resizable: true,
+            zoom: 1.0,
+            edge_snap: true,
+            snap_gap: 20,
+            x: Some(100),
+            y: Some(200),
+            width: 300,
+            height: 400,
+        };
+        let prev = prev_window_patch(
+            &info,
+            &["opacity".into(), "always_on_top".into(), "placement".into()],
+        );
+        assert_eq!(prev.len(), 3);
+        assert_eq!(prev["opacity"], serde_json::json!(0.9));
+        assert_eq!(prev["always_on_top"], serde_json::json!(true));
+        // placement 从两个布尔折回来
+        assert_eq!(prev["placement"], serde_json::json!("top"));
+        // 未知键不塞进去（apply 那侧会整段拒绝，撤销不能自己先炸）
+        let odd = prev_window_patch(&info, &["bogus".into()]);
+        assert!(odd.is_empty());
+        // 改前没有落过位置（None）时不塞 null，那会让整个撤销 patch 被拒
+        let unset = crate::skin_api::SkinWindowConfigInfo {
+            x: None,
+            y: None,
+            ..info
+        };
+        assert!(prev_window_patch(&unset, &["x".into(), "y".into()]).is_empty());
     }
 
     /// `list <皮肤 id>` 的形状：**当前值与来源必须在每一项自己身上**。

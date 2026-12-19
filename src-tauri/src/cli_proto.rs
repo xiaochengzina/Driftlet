@@ -37,6 +37,9 @@ pub enum Op {
     Remove,
     ApplyLayout,
     SetSetting,
+    Window,
+    SetWindow,
+    Logs,
     BackupExport,
     BackupImport,
     Confirm,
@@ -55,6 +58,9 @@ impl Op {
             Op::Remove => "remove",
             Op::ApplyLayout => "apply-layout",
             Op::SetSetting => "set-setting",
+            Op::Window => "window",
+            Op::SetWindow => "set-window",
+            Op::Logs => "logs",
             Op::BackupExport => "backup-export",
             Op::BackupImport => "backup-import",
             Op::Confirm => "confirm",
@@ -71,6 +77,9 @@ impl Op {
         Op::Remove,
         Op::ApplyLayout,
         Op::SetSetting,
+        Op::Window,
+        Op::SetWindow,
+        Op::Logs,
         Op::BackupExport,
         Op::BackupImport,
         Op::Confirm,
@@ -80,7 +89,9 @@ impl Op {
     /// 授权档位：Read 随时可用；Write 需要设置页开关（默认关）。
     pub fn tier(self) -> Tier {
         match self {
-            Op::Status | Op::List => Tier::Read,
+            Op::Status | Op::List | Op::Window => Tier::Read,
+            // logs 刻意归 Write 档：日志行里可能带路径与 URL，而只读档不受
+            // 开关限制——「默认关」是唯一真防线，不该替它开一条常开的出口
             _ => Tier::Write,
         }
     }
@@ -92,7 +103,7 @@ impl Op {
     pub fn undoable(self) -> bool {
         matches!(
             self,
-            Op::Load | Op::Unload | Op::ApplyLayout | Op::SetSetting | Op::Install
+            Op::Load | Op::Unload | Op::ApplyLayout | Op::SetSetting | Op::SetWindow | Op::Install
         )
     }
 
@@ -127,6 +138,18 @@ impl Op {
             Op::SetSetting => (
                 "<skin id> <setting key> <value>",
                 "change a skin setting; values are JSON (number / boolean / array), a bare word is treated as text",
+            ),
+            Op::Window => (
+                "<skin id>",
+                "read a skin's window config (position / size / zoom / opacity / placement / lock / click-through) - the same keys set-window takes",
+            ),
+            Op::SetWindow => (
+                "<skin id> <key=value> [...]",
+                "change window config keys, all validated before anything is applied; placement spells as always_on_top=true / on_desktop=true or placement=top|desktop. Undoable",
+            ),
+            Op::Logs => (
+                "[count] [after seq]",
+                "read the log buffer (host warnings plus skin console errors), newest first; pass the newestSeq from a previous answer to poll only new lines; capped at 500",
             ),
             Op::BackupExport => (
                 "<destination zip path>",
@@ -278,6 +301,17 @@ mod tests {
             !Op::Confirm.undoable(),
             "confirm 只是把已声明的那次导入执行掉，本身不再可撤销"
         );
+        // logs 是读，但档位必须是 Write：日志行会带路径与 URL，只读档不受开关
+        // 限制，等于给任意同用户进程开一条常开的出口
+        assert_eq!(Op::Logs.tier(), Tier::Write);
+        // window 只给几何与层级，跟着 list 走读档；set-window 才是写
+        assert_eq!(Op::Window.tier(), Tier::Read);
+        assert_eq!(Op::SetWindow.tier(), Tier::Write);
+        assert!(
+            Op::SetWindow.undoable(),
+            "改窗口配置有可靠逆：套用前读到的那组值"
+        );
+        assert!(!Op::Logs.undoable());
     }
 
     /// 完备性：每个 op 都得给自己写一行帮助——帮助表由 Op::ALL 派生，漏写

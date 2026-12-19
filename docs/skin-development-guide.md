@@ -1255,16 +1255,20 @@ During skin development, repeating "package → click Load → click Unload" wea
 driftlet.exe --help                 :: every command and argument
 driftlet.exe list                   :: skin list (id / whether loaded)
 driftlet.exe list my-skin           :: each setting's current value, its source (override/default), type and range
+driftlet.exe window my-skin             :: window config (position / size / zoom / opacity / placement / lock / click-through)
+driftlet.exe set-window my-skin x=200 opacity=0.8 always_on_top=true
+driftlet.exe logs                       :: host warnings plus skin console errors, one per line
 driftlet.exe set-setting my-skin theme sora
 driftlet.exe load my-skin
 driftlet.exe unload my-skin
 driftlet.exe install D:\out\my-skin-1.0.0.dskin
 ```
 
-Three things to know:
+Four things to know:
 
-- **Write operations need the switch first**: Settings → Advanced → "Allow command-line control of this Driftlet" (off by default). `status` / `list` need nothing.
+- **Write operations need the switch first**: Settings → Advanced → "Allow command-line control of this Driftlet" (off by default). `status` / `list` need nothing (`logs` is a read as well, but log lines carry paths and URLs, so it follows the switch).
 - **`--json` gives machine-readable results** (`ok` / `data` / `error.code`). Error codes are stable, so branch on the code rather than parsing human text.
+- **Window properties go through `window` / `set-window`, not through a `skin.json` setting**: always-on-top, opacity, position and size are host capabilities, and `set-window` takes exactly the same keys as the bridge's `skin_set_window_config` patch (same validation, same landing point). `set-setting` only accepts keys declared in `skin.json`, and when it hits a host window property name it points you at `set-window`.
 - **After editing `skin.json` in the skin folder you still reinstall**: `install` takes the content from the `.dskin` package. Editing files inside the installed directory directly means bypassing the install path — fine while debugging, but before releasing run `driftlet.exe pack` once to verify.
 
 The full permission model and undo semantics are in the "The CLI Control Plane (Named Pipe)" section of the critical-mechanisms doc.

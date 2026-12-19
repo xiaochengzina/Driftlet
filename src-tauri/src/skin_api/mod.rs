@@ -2128,24 +2128,36 @@ pub fn skin_get_window_config(
     skin_id: Option<String>,
 ) -> Result<SkinWindowConfigInfo, String> {
     let state = app.state::<AppState>();
-    let lang = state.lang();
     let skin_id = resolve_control_target(&state, &window, skin_id)?;
+    window_config_of(&app, &skin_id)
+}
+
+/// 读一个皮肤的窗口配置（`skin_get_window_config` 与 CLI `window` 共用同一份
+/// 取值口径，包括 Option 字段按 manifest 兜底、宽高按 zoom 折算成所见尺寸）。
+pub(crate) fn window_config_of(
+    app: &AppHandle,
+    skin_id: &str,
+) -> Result<SkinWindowConfigInfo, String> {
+    let state = app.state::<AppState>();
+    let lang = state.lang();
     let skins = crate::skin::loader::scan_skins_directory(&state.skins_dir);
     let skin = skins
         .iter()
         .find(|s| s.id == skin_id)
-        .ok_or_else(|| trf(&lang, Key::SkinNotFound, &[skin_id.as_str()]))?;
-    let loaded = state.registry.is_loaded(&skin_id);
+        .ok_or_else(|| trf(&lang, Key::SkinNotFound, &[skin_id]))?;
+    let loaded = state.registry.is_loaded(skin_id);
     let mut cfg = {
         let app_config = state.config.lock().unwrap_or_else(|e| e.into_inner());
         app_config
             .skin_settings
-            .get(&skin_id)
+            .get(skin_id)
             .cloned()
             .unwrap_or_else(|| crate::skin::types::SkinRuntimeConfig::from_manifest(&skin.manifest))
     };
     let resizable = cfg.resizable.unwrap_or(skin.manifest.window.resizable);
     let zoom = crate::skin::types::clamp_zoom(cfg.zoom.unwrap_or(skin.manifest.window.zoom));
+    // Option 跟随语义的字段在这里统一解析成有效值（裸 None 会让读侧显示「关 / 0」，
+    // 与按 manifest 生效的实际行为相反——见《关键机制》同条勿回归注）
     cfg.width = ((cfg.width as f64) * zoom).round() as u32;
     cfg.height = ((cfg.height as f64) * zoom).round() as u32;
     Ok(SkinWindowConfigInfo {
@@ -2248,12 +2260,8 @@ fn parse_window_patch(
             "snap_gap" => ops.push(PatchOp::SnapGap(
                 u32::try_from(value.as_u64().ok_or_else(bad)?).map_err(|_| bad())?,
             )),
-            "x" => {
-                pos.0 = Some(i32::try_from(value.as_i64().ok_or_else(bad)?).map_err(|_| bad())?)
-            }
-            "y" => {
-                pos.1 = Some(i32::try_from(value.as_i64().ok_or_else(bad)?).map_err(|_| bad())?)
-            }
+            "x" => pos.0 = Some(i32::try_from(value.as_i64().ok_or_else(bad)?).map_err(|_| bad())?),
+            "y" => pos.1 = Some(i32::try_from(value.as_i64().ok_or_else(bad)?).map_err(|_| bad())?),
             "width" => {
                 size.0 = Some(u32::try_from(value.as_u64().ok_or_else(bad)?).map_err(|_| bad())?)
             }
@@ -2339,13 +2347,9 @@ pub(crate) fn apply_window_patch(
         match op {
             PatchOp::Zoom(v) => crate::commands::set_skin_zoom_impl(app, skin_id, v)?,
             PatchOp::Size(w, h) => crate::commands::set_skin_size_impl(app, skin_id, w, h)?,
-            PatchOp::Position(x, y) => {
-                crate::commands::set_skin_position_impl(app, skin_id, x, y)?
-            }
+            PatchOp::Position(x, y) => crate::commands::set_skin_position_impl(app, skin_id, x, y)?,
             PatchOp::Opacity(v) => crate::commands::set_skin_opacity_impl(app, skin_id, v)?,
-            PatchOp::Placement(v) => {
-                crate::commands::set_skin_placement_impl(app, skin_id, &v)?
-            }
+            PatchOp::Placement(v) => crate::commands::set_skin_placement_impl(app, skin_id, &v)?,
             PatchOp::ClickThrough(v) => {
                 crate::commands::set_skin_click_through_impl(app, skin_id, v)?
             }
@@ -3076,10 +3080,12 @@ mod tests {
     /// 单测能钉住——挂在 `#[tauri::command]` 上就测不到）。
     #[test]
     fn window_patch_accepts_placement_aliases() {
-        use super::{parse_window_patch, PatchOp};
+        use super::{PatchOp, parse_window_patch};
         use serde_json::json;
         let plan = |v: serde_json::Value| {
-            parse_window_patch(v.as_object().unwrap()).map(|p| p.ops).unwrap_or_else(|e| panic!("{e}"))
+            parse_window_patch(v.as_object().unwrap())
+                .map(|p| p.ops)
+                .unwrap_or_else(|e| panic!("{e}"))
         };
         let placement_of = |ops: Vec<PatchOp>| -> Option<String> {
             ops.into_iter().find_map(|o| match o {
@@ -3130,7 +3136,9 @@ mod tests {
         let e = parse_window_patch(json!({"placement": "float"}).as_object().unwrap()).unwrap_err();
         assert!(e.contains("invalid value for 'placement'"), "{e}");
         // 超大 snap_gap 仍按 try_from 拒绝（截断回绕防线不因重构丢掉）
-        assert!(parse_window_patch(json!({"snap_gap": 4294967296_u64}).as_object().unwrap()).is_err());
+        assert!(
+            parse_window_patch(json!({"snap_gap": 4294967296_u64}).as_object().unwrap()).is_err()
+        );
     }
 
     #[test]
