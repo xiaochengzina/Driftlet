@@ -345,6 +345,18 @@ fn cli_note(msg: impl Into<String>) {
     crate::app_log::push(crate::app_log::LogLevel::Warn, "cli", msg);
 }
 
+/// 常规写操作流水：Info 级。
+///
+/// `app_log::push` 本身没有级别闸（闸门在自定义 logger 里，只挡 `log::*` 那条
+/// 路），所以 Info 级**照样进日志窗口缓冲**、照样能被 `driftlet.exe logs` 读到
+/// ——记录不丢，只是不再冒充「警告」，日志窗口的级别开关与 `logs … info|warn`
+/// 都能把它滤掉。他 1.3.0 定案：审计是流水，不该占用警告的位置。
+fn cli_audit(msg: impl Into<String>) {
+    let msg = msg.into();
+    eprintln!("[INFO][driftlet_lib::cli] {msg}");
+    crate::app_log::push(crate::app_log::LogLevel::Info, "cli", msg);
+}
+
 /// 审计日志用的参数摘要：只暴露条数与每项长度，不落用户路径原文。
 fn arg_summary(args: &serde_json::Value) -> String {
     match args.as_array() {
@@ -398,7 +410,7 @@ pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
     // 而这条恰恰是用户没在界面上点过的改动——「谁动了我的桌面」唯一可查的记录。
     // args 只记条数与每项长度，不把用户路径整段抄进日志（里面可能有敏感目录名）。
     if Op::parse(&req.op).map(|o| o.tier()) == Some(Tier::Write) {
-        cli_note(format!(
+        cli_audit(format!(
             "cli-audit: op={} args={}",
             req.op,
             arg_summary(&req.args)
@@ -1644,6 +1656,36 @@ mod tests {
         assert!(!caller_holds_folder(None, folder));
         // 更短的 cwd 也不该命中
         assert!(!caller_holds_folder(Some("D:/skins"), folder));
+    }
+
+    /// ⭑ 审计行的级别闸（勿回归）：审计必须走 `app_log::push`，**不能**改回
+    /// `log::info!`——自定义 logger 只把 Warn 及以上放进缓冲，那样等于悄悄取消
+    /// 了这个记录（1.3.0 开发期实测过一次同样的坑）。降到 Info 的正确做法是
+    /// 用 push(Info)：push 本身没有级别闸，Info 仍进缓冲、可按级别滤掉。
+    #[test]
+    fn cli_audit_still_reaches_the_log_buffer() {
+        let full = include_str!("cli_server.rs");
+        let src = full.split("#[cfg(test)]").next().expect("实现段");
+        assert!(
+            src.contains("cli_audit(format!(") || src.contains("cli_audit(\""),
+            "审计调用点不见了"
+        );
+        let body = src
+            .split("fn cli_audit(")
+            .nth(1)
+            .expect("cli_audit 应存在")
+            .split(
+                "
+}
+",
+            )
+            .next()
+            .unwrap_or_default();
+        assert!(
+            body.contains("app_log::LogLevel::Info"),
+            "审计必须是 Info 且经 app_log::push 入缓冲"
+        );
+        assert!(!body.contains("log::info!"), "改回 log::info! 就进不了缓冲");
     }
 
     /// `logs` 的过滤器只看形态、不看位置：数字=轮询水位、级别词=级别、其余=来源。

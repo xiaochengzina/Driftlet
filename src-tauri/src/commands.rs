@@ -2767,6 +2767,22 @@ pub(crate) fn finish_pending_removals(
     removed
 }
 
+/// 摘掉某个文件夹的待删条目（原名与让位后的 `.removed-*` 名一起清）。删除成功
+/// 时调用，让清单只描述「确实还没删掉的东西」。
+pub(crate) fn clear_pending_removal(config_dir: &std::path::Path, folder: &str) {
+    let list = read_pending_removals(config_dir);
+    let kept: Vec<String> = list
+        .iter()
+        .filter(|n| n.as_str() != folder && n.as_str() != format!(".removed-{}", folder))
+        .cloned()
+        .collect();
+    if kept.len() != list.len() {
+        if let Err(e) = write_pending_removals(config_dir, &kept) {
+            log::warn!("pending removals: could not clear the entry: {}", e);
+        }
+    }
+}
+
 /// 把「目录还在」登记进延迟清单（已存在则不重复）。
 pub(crate) fn note_pending_removal(config_dir: &std::path::Path, name: &str) -> Result<(), String> {
     let mut list = read_pending_removals(config_dir);
@@ -2873,7 +2889,17 @@ pub(crate) async fn remove_skin_impl(
                     log::warn!("remove_skin: could not record the deferred removal: {}", e);
                 }
             }
-            Ok(Removal::Done) => {}
+            Ok(Removal::Done) => {
+                // 删干净了就把这个文件夹的待删条目摘掉——历史遗留（上一次 --defer
+                // 记的名）不清的话，清单里会留着指向不存在目录的条目（1.3.0 实测
+                // 他测完后留着 ["stock-cli-smoke"]）。启动清扫虽会空跑一次并出清，
+                // 但那只是兜底，成功路径就该保持清单干净。
+                let name = skin_dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                clear_pending_removal(&state.config_dir, &name);
+            }
             Err(e) => {
                 return Err(trf(&lang, Key::RemoveSkinBusy, &[&skin_id, &e.to_string()]));
             }
@@ -4501,6 +4527,36 @@ mod tests {
     /// 打印机枚举探针：`EnumPrintersW` 的缓冲/对齐/默认机判定只能在真机上验，
     /// CI runner 没有打印机时只会回空清单。跑法：
     /// `cargo test -- --ignored probe_printers --nocapture`
+    /// 删除成功要把该文件夹的待删条目摘干净（含上一次 --defer 留下的名字），
+    /// 否则清单里会留着指向不存在目录的条目——1.3.0 他实测后就留着这样一条。
+    #[test]
+    fn clear_pending_removal_drops_both_spellings() {
+        let root = std::path::Path::new(&std::env::temp_dir()).join(format!(
+            "driftlet-pend-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        write_pending_removals(
+            &root,
+            &[
+                "keep-me".to_string(),
+                "gone".to_string(),
+                ".removed-gone".to_string(),
+            ],
+        )
+        .unwrap();
+        clear_pending_removal(&root, "gone");
+        assert_eq!(read_pending_removals(&root), vec!["keep-me".to_string()]);
+        // 不存在的名字不清、不写盘也不报错
+        clear_pending_removal(&root, "nobody");
+        assert_eq!(read_pending_removals(&root), vec!["keep-me".to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// 延迟移除：目录改不动时**摘掉清单文件**让皮肤从扫描里消失，并把文件夹名
     /// 登记进 sidecar；启动补删删得掉就出清单、删不掉留到下轮。
     #[test]
