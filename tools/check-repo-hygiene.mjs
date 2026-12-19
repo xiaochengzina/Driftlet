@@ -24,7 +24,7 @@ const bad = (msg) => { failures.push(msg); console.log("  ✗ " + msg); };
 const FENCE = /^\x60\x60\x60/gm; // 三个反引号开头的行（代码块围栏）
 
 // ─── 1. 版本号四处一致 ───
-console.log("[1/4] 版本号四处一致");
+console.log("[1/5] 版本号四处一致");
 {
   const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   const lock = JSON.parse(await readFile(join(root, "package-lock.json"), "utf8"));
@@ -44,7 +44,7 @@ console.log("[1/4] 版本号四处一致");
 }
 
 // ─── 2. i18n 中英键对等 ───
-console.log("[2/4] i18n 中英键对等");
+console.log("[2/5] i18n 中英键对等");
 {
   const src = await readFile(join(root, "src/js/i18n.ts"), "utf8");
   const starts = [...src.matchAll(/^  ('zh-CN'|en): \{/gm)];
@@ -79,7 +79,7 @@ console.log("[2/4] i18n 中英键对等");
 }
 
 // ─── 3. 三对双版文档结构对拍 ───
-console.log("[3/4] 双版文档结构对拍（## 章节数 / 代码块数 / 文件存在）");
+console.log("[3/5] 双版文档结构对拍（## 章节数 / 代码块数 / 文件存在）");
 {
   const pairs = [
     ["docs/皮肤开发指南.md", "docs/skin-development-guide.md"],
@@ -104,7 +104,7 @@ console.log("[3/4] 双版文档结构对拍（## 章节数 / 代码块数 / 文�
 }
 
 // ─── 4. 浮层选择器必须带作用域根 ───
-console.log("[4/4] 浮层内取控件必须带作用域根");
+console.log("[4/5] 浮层内取控件必须带作用域根");
 {
   // 事故依据（2026-12-18）：confirmDialog 的取消/确认钮一度写成
   // `$button('.confirm-btn.cancel')`（全文档检索），而布局面板的「保存当前」
@@ -125,6 +125,45 @@ console.log("[4/4] 浮层内取控件必须带作用域根");
   }
   if (!offenders.length) ok("无全文档检索的浮层控件取值（.confirm-btn / .panel-close / .confirm-dialog）");
   else offenders.forEach((o) => bad("浮层控件取值缺作用域根：" + o));
+}
+
+// ─── 5. 控件类型表与代码对表 ───
+console.log("[5/5] 控件类型表与 SkinSettingKind 对表");
+{
+  const raw = await readFile(join(root, "src/js/types/gen/SkinSettingKind.ts"), "utf8").catch(() => "");
+  const kinds = (raw.match(/"([a-z_]+)"/g) || []).map((x) => x.replace(/"/g, ""));
+  if (!kinds.length) {
+    bad("读不到 src/js/types/gen/SkinSettingKind.ts 的类型联合（先跑 cargo test 生成）");
+  } else {
+    const files = ["README.md", "README_EN.md", "docs/皮肤开发指南.md", "docs/skin-development-guide.md"];
+    const NL = String.fromCharCode(10);
+    const drift = [];
+    for (const f of files) {
+      const lines = (await readFile(join(root, f), "utf8")).split(NL);
+      const hdr = lines.findIndex((l) => {
+        const t = l.trim();
+        const tl = t.toLowerCase();
+        return t.startsWith("|") && (t.includes("值格式") || tl.includes("value format"));
+      });
+      if (hdr < 0) {
+        drift.push(f + "（没定位到 type 表头）");
+        continue;
+      }
+      const rows = [];
+      for (const l of lines.slice(hdr + 2)) {
+        const t = l.trim();
+        if (!t.startsWith("|")) break;
+        const cells = t.split("|").map((c) => c.trim());
+        if (cells.length > 1 && cells[1].startsWith("`") && cells[1].endsWith("`")) {
+          rows.push(cells[1].slice(1, -1));
+        }
+      }
+      const miss = kinds.filter((k) => !rows.includes(k));
+      if (miss.length) drift.push(f + " 缺 " + miss.join("/"));
+    }
+    if (drift.length) bad("控件类型表没覆盖代码里的全部类型：" + drift.join(" | "));
+    else ok(kinds.length + " 种控件在 README 双版与指南双版的 type 表里全部列出");
+  }
 }
 
 console.log("");

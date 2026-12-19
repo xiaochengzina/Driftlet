@@ -258,6 +258,7 @@ Supported `type` values and value formats:
 | `file` | File picker | `"D:\\pics\\cat.png"` | The manager opens the system dialog; the value is an absolute path (≤1024 chars), empty string = unset; `filters` restrict extensions |
 | `directory` | Folder picker | `"D:\\data"` | Same, for folders; `filters` ignored |
 | `gpu_adapter` | GPU adapter picker | `"0x0001A2B3_0x0000F0E1"` | The manager enumerates the machine's GPUs at render time to build the dropdown; value = LUID (stable identifier), empty string = first entry (auto) |
+| `printer` | Printer picker | "HP LaserJet M110w" | The manager enumerates the machine's printers at render time (default/offline tagged); value = printer name, empty string = system default, used to target `skin_print` |
 
 Values of type `password` are **not baked into the page with the bridge's `settings`** (all skins share the same origin under skin://, so anything injected into the page could be scraped by other skins); instead, read them on demand inside the skin with the `skin_get_setting` command — `await driftlet.invoke('skin_get_setting', { key: 'my_key' })`. Identity is taken from the calling window, so a skin can only read its own values.
 

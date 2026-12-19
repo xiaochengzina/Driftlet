@@ -258,6 +258,7 @@ if (window.driftlet?.invoke) {
 | `file` | 文件选择器 | `"D:\\pics\\cat.png"` | 管理器弹系统对话框，值为绝对路径（≤1024 字符），空串 = 未选；`filters` 限扩展名 |
 | `directory` | 文件夹选择器 | `"D:\\data"` | 同上，选文件夹；`filters` 忽略 |
 | `gpu_adapter` | GPU 适配器选择 | `"0x0001A2B3_0x0000F0E1"` | 管理器运行时枚举本机 GPU 生成下拉；值 = LUID 稳定标识，空串 = 首项（自动） |
+| `printer` | 打印机选择 | "HP LaserJet M110w" | 管理器运行时枚举本机打印机生成下拉（带默认/离线标注）；值 = 打印机名，空串 = 系统默认，供 `skin_print` 指名用 |
 
 `password` 类型的值**不随桥的 `settings` 烘焙进页面**（skin:// 全皮肤同源，注入页面会被其他皮肤抓取）；皮肤内改用 `skin_get_setting` 命令按需读取——`await driftlet.invoke('skin_get_setting', { key: 'my_key' })`，身份取自调用窗口，只能读到自己的值。
 
