@@ -2166,73 +2166,94 @@ pub fn skin_get_window_config(
     })
 }
 
-/// 修改窗口配置项（patch 按键逐项应用）。**先全量校验再动手**——未知键或
-/// 值类型不对时整个 patch 拒绝，不留改了一半的配置。
-/// 支持的键与类型：opacity(0.1–1.0) / placement("top"|"desktop") /
-/// click_through(bool) / position_locked(bool) / resizable(bool) /
-/// zoom(0.5–2.0) / edge_snap(bool) / snap_gap(uint) / x,y(int，逻辑像素) /
-/// width,height(uint，所见实际尺寸)。
-/// 权限：省略 skinId（或空串/传自己 id）= 改自己，**免权限**——全键放开
-///（自己的窗口自己调，与显隐自己免权限同例）；指定其他皮肤一律 control。
-/// 注意：opacity / x,y / width,height / position_locked / resizable 五项
-/// 要求目标皮肤已加载（运行态 eval/几何操作需要窗口），未加载时报
-/// SkinNotLoaded；其余键未加载时仅持久化，下次建窗生效。
-/// 应用顺序固定为 zoom → size → position → 其余（size 持久化要按新 zoom 折算）。
-#[tauri::command]
-pub fn skin_set_window_config(
-    app: AppHandle,
-    window: tauri::WebviewWindow,
-    skin_id: Option<String>,
-    patch: serde_json::Map<String, serde_json::Value>,
-) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    let skin_id = resolve_control_target(&state, &window, skin_id)?;
+/// 窗口配置 patch 的一项操作（解析与应用的中间表示，见 `parse_window_patch`）。
+#[derive(Debug)]
+enum PatchOp {
+    Zoom(f64),
+    Size(u32, u32),
+    Position(i32, i32),
+    Opacity(f64),
+    Placement(String),
+    ClickThrough(bool),
+    PositionLocked(bool),
+    Resizable(bool),
+    EdgeSnap(bool),
+    SnapGap(u32),
+}
 
-    // ── 第一遍：解析 + 校验（任何一项不合法，整个 patch 不落地）──
-    enum Op {
-        Zoom(f64),
-        Size(u32, u32),
-        Position(i32, i32),
-        Opacity(f64),
-        Placement(String),
-        ClickThrough(bool),
-        PositionLocked(bool),
-        Resizable(bool),
-        EdgeSnap(bool),
-        SnapGap(u32),
-    }
-    const KEYS: &str = "opacity/placement/click_through/position_locked/resizable/zoom/edge_snap/snap_gap/x/y/width/height";
-    let mut ops: Vec<Op> = Vec::new();
+/// 解析结果：x/y 与 width/height 攒成对，缺的一边要按**当前实际几何**补齐
+/// （需要 state），所以留到应用层填。
+#[derive(Debug)]
+struct PatchPlan {
+    ops: Vec<PatchOp>,
+    position: (Option<i32>, Option<i32>),
+    size: (Option<u32>, Option<u32>),
+}
+
+/// 报错里点名的合法键集合（单点，皮肤通道与 CLI 共用）。`always_on_top` /
+/// `on_desktop` 与 `placement` 同义，写进这里，别让作者以为置顶得自己在
+/// skin.json 里造一个重复设置项——那是宿主通用能力。
+const PATCH_KEYS: &str = "opacity/placement(= always_on_top|on_desktop)/click_through/\
+    position_locked/resizable/zoom/edge_snap/snap_gap/x/y/width/height";
+
+/// patch → 待应用操作。**先全量校验**：任一键或值不合法即整体拒绝，不留改了一半
+/// 的配置。纯函数（不碰 state），别名与冲突判据由单测钉住。
+fn parse_window_patch(
+    patch: &serde_json::Map<String, serde_json::Value>,
+) -> Result<PatchPlan, String> {
+    let mut ops: Vec<PatchOp> = Vec::new();
     let mut pos: (Option<i32>, Option<i32>) = (None, None);
     let mut size: (Option<u32>, Option<u32>) = (None, None);
-    for (key, value) in &patch {
+    // 层级只有一处落地（Placement），但写法有三种：显式 placement + 两个别名。
+    // 收在循环后统一对表，避免依赖 Map 的迭代顺序。
+    let mut always_on_top: Option<bool> = None;
+    let mut on_desktop: Option<bool> = None;
+    let mut placement: Option<String> = None;
+
+    for (key, value) in patch {
         let bad = || {
             format!(
                 "invalid value for '{}': {} (supported: {})",
-                key, value, KEYS
+                key, value, PATCH_KEYS
             )
         };
         match key.as_str() {
-            "opacity" => ops.push(Op::Opacity(value.as_f64().ok_or_else(bad)?)),
+            "opacity" => ops.push(PatchOp::Opacity(value.as_f64().ok_or_else(bad)?)),
             "placement" => {
                 let v = value.as_str().ok_or_else(bad)?;
                 if v != "top" && v != "desktop" {
                     return Err(bad());
                 }
-                ops.push(Op::Placement(v.to_string()));
+                placement = Some(v.to_string());
             }
-            "click_through" => ops.push(Op::ClickThrough(value.as_bool().ok_or_else(bad)?)),
-            "position_locked" => ops.push(Op::PositionLocked(value.as_bool().ok_or_else(bad)?)),
-            "resizable" => ops.push(Op::Resizable(value.as_bool().ok_or_else(bad)?)),
-            "zoom" => ops.push(Op::Zoom(value.as_f64().ok_or_else(bad)?)),
-            "edge_snap" => ops.push(Op::EdgeSnap(value.as_bool().ok_or_else(bad)?)),
+            // skin.json / config.json 用的两个布尔名在这里同样收：读侧
+            // SkinWindowConfigInfo 给的就是 always_on_top + on_desktop，写侧只认
+            // placement 会让作者按读到的词去写、被整段拒绝后再 .catch() 吞掉
+            //（1.3.0 实测「代码写了但没作用」）。
+            "always_on_top" => {
+                always_on_top = Some(value.as_bool().ok_or_else(bad)?);
+            }
+            "on_desktop" => {
+                on_desktop = Some(value.as_bool().ok_or_else(bad)?);
+            }
+            "click_through" => ops.push(PatchOp::ClickThrough(value.as_bool().ok_or_else(bad)?)),
+            "position_locked" => {
+                ops.push(PatchOp::PositionLocked(value.as_bool().ok_or_else(bad)?))
+            }
+            "resizable" => ops.push(PatchOp::Resizable(value.as_bool().ok_or_else(bad)?)),
+            "zoom" => ops.push(PatchOp::Zoom(value.as_f64().ok_or_else(bad)?)),
+            "edge_snap" => ops.push(PatchOp::EdgeSnap(value.as_bool().ok_or_else(bad)?)),
             // 截断回绕防护：超大 JSON 数字在 impl 的 clamp 之前先 as 截断
             // 会静默回绕（4294967296_u64 as u32 = 0）——try_from 越界报错
-            "snap_gap" => ops.push(Op::SnapGap(
+            "snap_gap" => ops.push(PatchOp::SnapGap(
                 u32::try_from(value.as_u64().ok_or_else(bad)?).map_err(|_| bad())?,
             )),
-            "x" => pos.0 = Some(i32::try_from(value.as_i64().ok_or_else(bad)?).map_err(|_| bad())?),
-            "y" => pos.1 = Some(i32::try_from(value.as_i64().ok_or_else(bad)?).map_err(|_| bad())?),
+            "x" => {
+                pos.0 = Some(i32::try_from(value.as_i64().ok_or_else(bad)?).map_err(|_| bad())?)
+            }
+            "y" => {
+                pos.1 = Some(i32::try_from(value.as_i64().ok_or_else(bad)?).map_err(|_| bad())?)
+            }
             "width" => {
                 size.0 = Some(u32::try_from(value.as_u64().ok_or_else(bad)?).map_err(|_| bad())?)
             }
@@ -2242,46 +2263,134 @@ pub fn skin_set_window_config(
             other => {
                 return Err(format!(
                     "unknown config key: '{}' (supported: {})",
-                    other, KEYS
+                    other, PATCH_KEYS
                 ));
             }
         }
     }
-    // x/y、width/height 合并成单次调用；缺的一边取**当前实际几何**（已加载
-    // 时读窗口现场——回退持久化基础尺寸会在 zoom≠1 时被 impl 再除一次
-    // zoom 双重缩小；位置回退 (0,0) 会把窗口跳去左上角）。未加载时回退
-    // 持久化值（size/position 的 impl 本就要求已加载，此分支是兜底）。
-    if pos.0.is_some() || pos.1.is_some() {
-        let (cx, cy) = current_geometry(&state, &skin_id).0;
-        ops.push(Op::Position(pos.0.unwrap_or(cx), pos.1.unwrap_or(cy)));
+
+    // 宿主的层级是**二态**（config::normalize_mode_flags 强制两个布尔恰一为真），
+    // 所以 `always_on_top:false` 的落点是 desktop，不是「回到普通层」。
+    let mut wanted: Vec<(&'static str, String)> = Vec::new();
+    if let Some(b) = always_on_top {
+        wanted.push(("always_on_top", (if b { "top" } else { "desktop" }).into()));
     }
-    if size.0.is_some() || size.1.is_some() {
-        let (cw, ch) = current_geometry(&state, &skin_id).1;
-        ops.push(Op::Size(size.0.unwrap_or(cw), size.1.unwrap_or(ch)));
+    if let Some(b) = on_desktop {
+        wanted.push(("on_desktop", (if b { "desktop" } else { "top" }).into()));
+    }
+    if let Some(v) = &placement {
+        wanted.push(("placement", v.clone()));
+    }
+    if wanted.len() >= 2 && !wanted.iter().all(|(_, v)| *v == wanted[0].1) {
+        let names: Vec<&str> = wanted.iter().map(|(k, _)| *k).collect();
+        return Err(format!(
+            "conflicting placement keys ({}): the host has exactly two placements, so \
+             always_on_top and on_desktop must be one true and one false, and they must \
+             agree with placement (supported: {})",
+            names.join(" + "),
+            PATCH_KEYS
+        ));
+    }
+    if let Some((_, to)) = wanted.first() {
+        ops.push(PatchOp::Placement(to.clone()));
     }
 
-    // ── 第二遍：按固定顺序应用（zoom 先于 size，其余按声明顺序）──
-    ops.sort_by_key(|op| match op {
-        Op::Zoom(_) => 0,
-        Op::Size(_, _) => 1,
-        Op::Position(_, _) => 2,
+    Ok(PatchPlan {
+        ops,
+        position: pos,
+        size,
+    })
+}
+
+/// 校验并应用一个窗口配置 patch（两条入口共用：皮肤的
+/// `skin_set_window_config` 与 CLI 的 `set-window`）。应用顺序固定为
+/// zoom → size → position → 其余（size 持久化要按新 zoom 折算）。
+pub(crate) fn apply_window_patch(
+    app: &AppHandle,
+    skin_id: &str,
+    patch: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut plan = parse_window_patch(patch)?;
+    // 缺的一边取**当前实际几何**（已加载时读窗口现场——回退持久化基础尺寸会在
+    // zoom≠1 时被 impl 再除一次 zoom 双重缩小；位置回退 (0,0) 会把窗口跳去左上角）。
+    // 未加载时回退持久化值（size/position 的 impl 本就要求已加载，此分支是兜底）。
+    if plan.position.0.is_some() || plan.position.1.is_some() {
+        let (cx, cy) = current_geometry(&state, skin_id).0;
+        plan.ops.push(PatchOp::Position(
+            plan.position.0.unwrap_or(cx),
+            plan.position.1.unwrap_or(cy),
+        ));
+    }
+    if plan.size.0.is_some() || plan.size.1.is_some() {
+        let (cw, ch) = current_geometry(&state, skin_id).1;
+        plan.ops.push(PatchOp::Size(
+            plan.size.0.unwrap_or(cw),
+            plan.size.1.unwrap_or(ch),
+        ));
+    }
+    plan.ops.sort_by_key(|op| match op {
+        PatchOp::Zoom(_) => 0,
+        PatchOp::Size(_, _) => 1,
+        PatchOp::Position(_, _) => 2,
         _ => 3,
     });
-    for op in ops {
+    for op in plan.ops {
         match op {
-            Op::Zoom(v) => crate::commands::set_skin_zoom_impl(&app, &skin_id, v)?,
-            Op::Size(w, h) => crate::commands::set_skin_size_impl(&app, &skin_id, w, h)?,
-            Op::Position(x, y) => crate::commands::set_skin_position_impl(&app, &skin_id, x, y)?,
-            Op::Opacity(v) => crate::commands::set_skin_opacity_impl(&app, &skin_id, v)?,
-            Op::Placement(v) => crate::commands::set_skin_placement_impl(&app, &skin_id, &v)?,
-            Op::ClickThrough(v) => crate::commands::set_skin_click_through_impl(&app, &skin_id, v)?,
-            Op::PositionLocked(v) => {
-                crate::commands::set_skin_position_locked_impl(&app, &skin_id, v)?
+            PatchOp::Zoom(v) => crate::commands::set_skin_zoom_impl(app, skin_id, v)?,
+            PatchOp::Size(w, h) => crate::commands::set_skin_size_impl(app, skin_id, w, h)?,
+            PatchOp::Position(x, y) => {
+                crate::commands::set_skin_position_impl(app, skin_id, x, y)?
             }
-            Op::Resizable(v) => crate::commands::set_skin_resizable_impl(&app, &skin_id, v)?,
-            Op::EdgeSnap(v) => crate::commands::set_skin_edge_snap_impl(&app, &skin_id, v)?,
-            Op::SnapGap(v) => crate::commands::set_skin_snap_gap_impl(&app, &skin_id, v)?,
+            PatchOp::Opacity(v) => crate::commands::set_skin_opacity_impl(app, skin_id, v)?,
+            PatchOp::Placement(v) => {
+                crate::commands::set_skin_placement_impl(app, skin_id, &v)?
+            }
+            PatchOp::ClickThrough(v) => {
+                crate::commands::set_skin_click_through_impl(app, skin_id, v)?
+            }
+            PatchOp::PositionLocked(v) => {
+                crate::commands::set_skin_position_locked_impl(app, skin_id, v)?
+            }
+            PatchOp::Resizable(v) => crate::commands::set_skin_resizable_impl(app, skin_id, v)?,
+            PatchOp::EdgeSnap(v) => crate::commands::set_skin_edge_snap_impl(app, skin_id, v)?,
+            PatchOp::SnapGap(v) => crate::commands::set_skin_snap_gap_impl(app, skin_id, v)?,
         }
+    }
+    Ok(())
+}
+
+/// 修改窗口配置项（patch 按键逐项应用）。**先全量校验再动手**——未知键或
+/// 值类型不对时整个 patch 拒绝，不留改了一半的配置。
+/// 支持的键与类型：opacity(0.1–1.0) / placement(`"top"`|`"desktop"`，别名
+/// `always_on_top`/`on_desktop` 两个布尔) / click_through(bool) /
+/// position_locked(bool) / resizable(bool) / zoom(0.5–2.0) / edge_snap(bool) /
+/// snap_gap(uint) / x,y(int，逻辑像素) / width,height(uint，所见实际尺寸)。
+/// 权限：省略 skinId（或空串/传自己 id）= 改自己，**免权限**——全键放开
+///（自己的窗口自己调，与显隐自己免权限同例）；指定其他皮肤一律 control。
+/// 注意：opacity / x,y / width,height / position_locked / resizable 五项
+/// 要求目标皮肤已加载（运行态 eval/几何操作需要窗口），未加载时报
+/// SkinNotLoaded；其余键未加载时仅持久化，下次建窗生效。
+/// 应用顺序固定为 zoom → size → position → 其余（size 持久化要按新 zoom 折算）。
+/// **拒绝必须留痕**（Warn 级才进日志窗口缓冲，见 app_log 头注）：桥接侧调用
+/// 普遍挂着 `.catch()`，只回 Err 的话现象是「代码写了但没作用」。
+#[tauri::command]
+pub fn skin_set_window_config(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    skin_id: Option<String>,
+    patch: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let skin_id = resolve_control_target(&state, &window, skin_id)?;
+    if let Err(e) = apply_window_patch(&app, &skin_id, &patch) {
+        log::warn!(
+            "Skin window config patch rejected (by {}): keys={} → {}",
+            window.label(),
+            patch.keys().cloned().collect::<Vec<_>>().join(","),
+            e
+        );
+        return Err(e);
     }
     log::info!(
         "Skin window config patched: {} keys={:?} (by skin {})",
@@ -2963,6 +3072,67 @@ fn current_geometry(state: &AppState, skin_id: &str) -> ((i32, i32), (u32, u32))
 
 #[cfg(test)]
 mod tests {
+    /// 窗口配置 patch 的层级别名与冲突判据（`parse_window_patch` 是纯函数，
+    /// 单测能钉住——挂在 `#[tauri::command]` 上就测不到）。
+    #[test]
+    fn window_patch_accepts_placement_aliases() {
+        use super::{parse_window_patch, PatchOp};
+        use serde_json::json;
+        let plan = |v: serde_json::Value| {
+            parse_window_patch(v.as_object().unwrap()).map(|p| p.ops).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let placement_of = |ops: Vec<PatchOp>| -> Option<String> {
+            ops.into_iter().find_map(|o| match o {
+                PatchOp::Placement(v) => Some(v),
+                _ => None,
+            })
+        };
+        // 三种写法都能落到同一个二态层级
+        assert_eq!(
+            placement_of(plan(json!({"always_on_top": true}))),
+            Some("top".into())
+        );
+        // 宿主只有两态（normalize_mode_flags），false 的落点是另一半
+        assert_eq!(
+            placement_of(plan(json!({"always_on_top": false}))),
+            Some("desktop".into())
+        );
+        assert_eq!(
+            placement_of(plan(json!({"on_desktop": true}))),
+            Some("desktop".into())
+        );
+        assert_eq!(
+            placement_of(plan(json!({"placement": "top"}))),
+            Some("top".into())
+        );
+        // 一致的别名并存不报错，且只落一次 Placement
+        assert_eq!(
+            placement_of(plan(json!({"on_desktop": false, "placement": "top"}))),
+            Some("top".into())
+        );
+        // 两真 / 两假 = 都不存在状态，拒绝而不是静默挑一个
+        for bad in [
+            json!({"always_on_top": true, "on_desktop": true}),
+            json!({"always_on_top": false, "on_desktop": false}),
+            json!({"placement": "top", "on_desktop": true}),
+        ] {
+            assert!(
+                parse_window_patch(bad.as_object().unwrap()).is_err(),
+                "冲突的层级写法必须拒绝: {bad}"
+            );
+        }
+        // 没给层级键时不多塞一项（只改 opacity 不该顺带改层级）
+        assert_eq!(plan(json!({"opacity": 0.7})).len(), 1);
+        // 未知键与非法值的报错都点名合法键集，且把别名一起列出来
+        let e = parse_window_patch(json!({"alwaysOnTop": true}).as_object().unwrap()).unwrap_err();
+        assert!(e.contains("unknown config key"), "{e}");
+        assert!(e.contains("always_on_top"), "合法键集没带别名: {e}");
+        let e = parse_window_patch(json!({"placement": "float"}).as_object().unwrap()).unwrap_err();
+        assert!(e.contains("invalid value for 'placement'"), "{e}");
+        // 超大 snap_gap 仍按 try_from 拒绝（截断回绕防线不因重构丢掉）
+        assert!(parse_window_patch(json!({"snap_gap": 4294967296_u64}).as_object().unwrap()).is_err());
+    }
+
     #[test]
     fn private_hosts_blocked() {
         assert!(super::is_private_host("http://127.0.0.1/x"));
