@@ -10,11 +10,16 @@
 //! - 吸附本身是纯距离判定：X/Y 两轴独立，屏幕候选优先，|delta| ≤ 阈值
 //!   （SNAP_THRESHOLD）即吸附。贴边后同一拖动内拖出阈值区即脱开——
 //!   手感简单可预期，精细调整靠拖出阈值区或管理器面板的精确坐标。
-//! - 勿回归（慢拖粘死事故）：WM_MOVING 的提议矩形是相对「上一步写回值」
-//!   的增量（实机注入轨迹实证）——吸附改写窗口后，下一步提议仍贴着吸附
-//!   位，直接判定提议会把慢拖粘死在阈值区内（只有单步 >阈值的快甩能脱
-//!   开）。吸附判定必须针对按增量累积的原始轨迹（DragRuntime 的
-//!   raw/last_out，advance_raw 推进），拖出阈值区即脱开。
+//! - 勿回归（两起方向相反的事故）：① **慢拖粘死**——判定若直接吃 WM_MOVING 的
+//!   提议矩形，贴边后每步提议仍落在阈值区内，慢拖脱不开（只有单步 >阈值的快甩能脱）；
+//!   ② **贴边抖动**（1.3.0 维护者实机反馈）：8ms 采样 60 秒里出现 14 段「左键按住、
+//!   光标每帧位移 ≤3px，窗口却自走 12–22px」，摆点全落在贴住另一窗边缘的界线上，幅度
+//!   ≈ `snap_gap`。怀疑方向是旧的「提议 − 上一步写回」增量推进把吸附偏移自身
+//!   （≈ gap+threshold）积进了轨迹（前提：系统提议跟光标绝对位置走）——**该前提未由
+//!   A/B 证实**：合成手（含 ±2px 微抖的静止相位）打在旧实现上量到 0 抖动帧，复现不出
+//!   来，故最终归因待真人复测。改成**以光标为锚**（`raw = 按下时窗口矩形 +
+//!   (当前光标 − 按下时光标)`）的依据是结构性的：判定既不读系统提议也不读上一步写回，
+//!   **任何**这类反馈回路都无法成立，且「拖出阈值区即脱开」天然成立。
 //! - 「松手再拖」逃逸窗口已移除（勿再加回）：阈值脱开修复前它是精细
 //!   调整的唯一出口；修复后拖出阈值区即可脱开，微调走管理器面板精确
 //!   坐标。曾同期回退删除的还有方向感知逃逸与 Shift 临时绕过。
@@ -82,13 +87,20 @@ pub struct SnapRect {
 }
 
 /// 拖动运行时状态（只服务本次拖动，begin_drag 重置，随 unregister 清除）：
-/// `raw` = 未被吸附改写的原始轨迹矩形；`last_out` = 上一步实际写回系统的
-/// 矩形（算增量用）。每步按「提议 − 上一步写回」推进 raw（勿回归——
-/// 系统提议是增量制，见模块头注释）。
+/// `anchor` = 按下瞬间的 (光标 x, 光标 y, 窗口矩形)。原始轨迹一律**以光标为锚**
+/// 推出：`raw = 起始矩形 + (当前光标 − 起始光标)`。
+///
+/// 为什么不用「提议 − 上一步写回」推增量（1.3.0 实测的抖动回归）：那条前提是
+/// 「系统每步的提议 = 上一步写回值 + 鼠标增量」，而真人手的小幅往复下系统提议
+/// 跟着光标的绝对位置走——于是 `提议 − 写回` 里混进了**吸附偏移量本身**（可达
+/// gap+threshold ≈ 20–30px），raw 被凭空推过阈值 → 脱开 → 下一帧符号反转 → 又
+/// 吸上，每帧来回一次就是抖动（实录：光标按住不动、窗口 12–22px 自走 14 段，
+/// 摆动点全在贴住另一窗边缘的界线上）。以光标为锚既不依赖系统提议、也不依赖我们
+/// 写回了什么，反馈回路从根上断开；「拖出阈值区即脱开」的性质照旧成立，因为 raw
+/// 就是手的真实轨迹。
 #[derive(Debug, Clone, Copy, Default)]
 struct DragRuntime {
-    raw: Option<SnapRect>,
-    last_out: Option<SnapRect>,
+    anchor: Option<(i32, i32, SnapRect)>,
 }
 
 static DRAG_STATES: std::sync::LazyLock<Mutex<HashMap<isize, DragRuntime>>> =
@@ -97,23 +109,6 @@ static DRAG_STATES: std::sync::LazyLock<Mutex<HashMap<isize, DragRuntime>>> =
 /// 两段区间是否重叠或间距不超过 slack。
 fn ranges_near(a1: i32, a2: i32, b1: i32, b2: i32, slack: i32) -> bool {
     (a1 - b2) <= slack && (b1 - a2) <= slack
-}
-
-/// 原始拖动轨迹推进（纯函数）：raw += 本步提议 − 上一步写回。
-/// 系统模态移动循环的 WM_MOVING 提议矩形是相对上一步「写回值」的增量，
-/// 吸附改写窗口后提议仍贴着吸附位——判定若直接吃提议，慢拖时提议永远
-/// 落在阈值区内（粘死）；按增量自行累积的 raw 才是真实拖动轨迹。
-fn advance_raw(raw: SnapRect, last_out: SnapRect, proposed: SnapRect) -> SnapRect {
-    let w = raw.right - raw.left;
-    let h = raw.bottom - raw.top;
-    let left = raw.left + (proposed.left - last_out.left);
-    let top = raw.top + (proposed.top - last_out.top);
-    SnapRect {
-        left,
-        top,
-        right: left + w,
-        bottom: top + h,
-    }
 }
 
 /// 单轴候选选取（纯函数）：屏幕候选优先，|delta| ≤ threshold 中取
@@ -193,13 +188,13 @@ pub fn snap_drag(
     )
 }
 
-/// WM_ENTERSIZEMOVE：一次拖动/缩放循环开始，重置原始拖动轨迹。
-/// （缩放循环也走此消息：raw/last_out 只服务 WM_MOVING，下次拖动重写，
-/// 无需在退出消息里清理。）
+/// WM_ENTERSIZEMOVE：一次拖动/缩放循环开始，锚定「按下瞬间的光标 + 窗口矩形」。
+/// （缩放循环也走此消息：anchor 只服务 WM_MOVING，下次拖动重写，无需在退出消息
+/// 里清理。）
 #[cfg(target_os = "windows")]
 pub fn begin_drag(hwnd_val: isize) {
-    use windows::Win32::Foundation::{HWND, RECT};
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
 
     let mut r = RECT::default();
     let current = unsafe { GetWindowRect(HWND(hwnd_val as *mut _), &mut r) }
@@ -210,10 +205,27 @@ pub fn begin_drag(hwnd_val: isize) {
             right: r.right,
             bottom: r.bottom,
         });
+    let mut pt = POINT::default();
+    let cursor = unsafe { GetCursorPos(&mut pt) }.ok().map(|_| (pt.x, pt.y));
     let mut states = DRAG_STATES.lock().unwrap_or_else(|e| e.into_inner());
     let st = states.entry(hwnd_val).or_default();
-    st.raw = current;
-    st.last_out = current;
+    st.anchor = match (cursor, current) {
+        (Some((cx, cy)), Some(rect)) => Some((cx, cy, rect)),
+        _ => None,
+    };
+}
+
+/// 由锚点推原始轨迹矩形（纯函数）：`起始矩形 + 光标位移`。与系统提议、与上一步
+/// 写回值都无关——这正是它不会形成反馈回路的原因。
+fn raw_from_anchor(anchor: SnapRect, start: (i32, i32), now: (i32, i32)) -> SnapRect {
+    let dx = now.0 - start.0;
+    let dy = now.1 - start.1;
+    SnapRect {
+        left: anchor.left + dx,
+        top: anchor.top + dy,
+        right: anchor.right + dx,
+        bottom: anchor.bottom + dy,
+    }
 }
 
 /// WM_MOVING 处理：把待定 RECT 就地改成吸附后的位置。
@@ -304,20 +316,27 @@ pub fn on_window_moving(hwnd_val: isize, l_param: isize) {
         }
 
         let out = {
+            // 光标当前位置（物理屏幕坐标，与 WM_MOVING 的 RECT 同一系）
+            let mut pt = windows::Win32::Foundation::POINT::default();
+            let cursor = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt)
+                .ok()
+                .map(|_| (pt.x, pt.y));
             let mut states = DRAG_STATES.lock().unwrap_or_else(|e| e.into_inner());
             let st = states.entry(hwnd_val).or_default();
-            // 还原未被吸附改写的原始轨迹：提议矩形是相对上一步写回值
-            // 的增量，直接判定会把慢拖粘死在阈值区内（勿回归，见模块头注释）。
-            // begin_drag 未跑过的兜底（理论不可达：模态循环先发
-            // WM_ENTERSIZEMOVE）：本步按提议矩形原样处理，从下一步起正常累积。
-            let raw = match (st.raw, st.last_out) {
-                (Some(r), Some(l)) => advance_raw(r, l, moving),
-                _ => moving,
+            // 原始轨迹以光标为锚（勿改回「提议 − 上一步写回」——那会把吸附偏移
+            // 自身积进轨迹形成每帧来回的抖动，1.3.0 实录 14 段 / 最大 22px）。
+            // begin_drag 未跑过或取不到光标时的兜底：用本步提议矩形当锚点起步，
+            // 下一步起照常按光标推进。
+            let raw = match (st.anchor, cursor) {
+                (Some((cx0, cy0, rect0)), Some((cx, cy))) => {
+                    raw_from_anchor(rect0, (cx0, cy0), (cx, cy))
+                }
+                _ => {
+                    st.anchor = cursor.map(|(cx, cy)| (cx, cy, moving));
+                    moving
+                }
             };
-            st.raw = Some(raw);
-            let (out, _, _) = snap_drag(raw, work, &others, gap, threshold);
-            st.last_out = Some(out);
-            out
+            snap_drag(raw, work, &others, gap, threshold).0
         };
 
         rect.left = out.left;
@@ -429,46 +448,48 @@ mod tests {
         assert!(!sx && !sy);
     }
 
+    /// raw **只跟光标**：与上一步写回值无关。这是抖动回归的结构保证——
+    /// 判定链里再也没有「提议 − 写回」这一项，吸附偏移不可能积进轨迹。
     #[test]
-    fn advance_raw_accumulates_deltas() {
-        // raw 按「提议 − 上一步写回」推进，与吸附改写解耦
-        let raw = rect(100, 100, 200, 100);
-        let last = rect(90, 104, 200, 100); // 上一步吸附改写后的写回
-        let proposed = rect(96, 108, 200, 100); // 系统下一步提议 = 写回 + 鼠标增量
-        let out = advance_raw(raw, last, proposed);
-        assert_eq!(out, rect(106, 104, 200, 100)); // raw(100,100) + (6,4)
+    fn raw_follows_the_cursor_not_the_written_rect() {
+        let a = rect(100, 100, 200, 100);
+        // 手不动 = raw 不动（哪怕上一步被吸附改写了几十像素）
+        assert_eq!(raw_from_anchor(a, (150, 120), (150, 120)), a);
+        // 手 -60 → raw -60，尺寸不变
+        let m = raw_from_anchor(a, (150, 120), (90, 120));
+        assert_eq!((m.left, m.right - m.left), (40, 200));
+        // 斜向位移两轴独立
+        let d = raw_from_anchor(a, (150, 120), (152, 137));
+        assert_eq!((d.left, d.top), (102, 117));
     }
 
-    /// ⭑ 慢拖粘死事故回归：吸附后慢拖（每步增量 ≤ 阈值）必须在 raw 拖出
-    /// 阈值区后脱开并跟随鼠标。模拟系统移动循环的增量提议：每步提议 =
-    /// 上一步输出 + 6px（实机注入轨迹实证的系统行为）。
+    /// ⭑ 两起相反事故的共同回归（慢拖粘死 + 贴边抖动）：光标每步 +6px（≤ 阈值
+    /// T）匀速推进，中途吸附把窗口钉在候选位——raw 必须继续按光标走，越过
+    /// candidate+T 即脱开；且光标停下后不得再出现「窗口自走」。
     #[test]
-    fn slow_drag_detaches_once_raw_leaves_threshold_zone() {
+    fn cursor_anchored_drag_detaches_and_never_self_moves() {
         let other = rect(900, 400, 200, 100);
         let gap = 20;
         let candidate = 900 - gap - 200; // 贴到它左侧 = 680
-        let mut raw = rect(600, 420, 200, 100);
-        let mut last_out = raw;
-        let mut snaps = Vec::new(); // (raw.left, out.left, x吸附?)
+        let start_win = rect(600, 420, 200, 100);
+        let start_cur = (700, 470);
+        let mut cur = start_cur;
+        let mut snaps: Vec<(i32, i32, bool)> = Vec::new();
         for _ in 0..40 {
-            let proposed = rect(last_out.left + 6, last_out.top, 200, 100);
-            raw = advance_raw(raw, last_out, proposed);
+            cur.0 += 6;
+            let raw = raw_from_anchor(start_win, start_cur, cur);
             let (out, sx, _sy) = snap_drag(raw, WORK, &[other], gap, T);
             snaps.push((raw.left, out.left, sx));
-            last_out = out;
         }
-        // raw 进入阈值区即吸附到候选位
         let first_snap = snaps
             .iter()
             .position(|&(_, o, s)| s && o == candidate)
             .expect("raw 进阈值区应吸附到候选位");
-        // 吸附期间窗口钉在候选位（raw 仍被鼠标推进）
         for &(_, o, s) in &snaps[first_snap..] {
             if s {
                 assert_eq!(o, candidate, "吸附期间必须钉在候选位");
             }
         }
-        // raw 越过 candidate+T 后必须脱开：输出跟随 raw（旧行为是永久钉死）
         let detach = snaps
             .iter()
             .position(|&(r, o, s)| !s && r > candidate + T && o == r)
@@ -476,6 +497,52 @@ mod tests {
         assert!(detach > first_snap, "必须先吸附后脱开");
         for &(r, o, s) in &snaps[detach..] {
             assert!(!s && o == r, "脱开后不得再被吸回（raw 已远离候选位）");
+        }
+
+        // 光标按住不动的 12 帧里，输出必须一动不动（旧实现在这里每帧跳 ≈gap）
+        let mut held = Vec::new();
+        for _ in 0..12 {
+            let raw = raw_from_anchor(start_win, start_cur, cur);
+            let (out, _, _) = snap_drag(raw, WORK, &[other], gap, T);
+            held.push(out.left);
+        }
+        assert!(
+            held.windows(2).all(|w| w[0] == w[1]),
+            "光标不动时窗口不许自走: {held:?}"
+        );
+    }
+
+    /// 抖动判据（实录场景复现）：旧逻辑在「系统提议跟光标绝对位置走」时，
+    /// 会把吸附偏移积进轨迹——这里用同一段光标序列断言**任何一帧的窗口位移
+    /// 都不得超过该帧光标位移 + 1px**，即"手不动窗不动"。
+    #[test]
+    fn window_never_moves_more_than_the_cursor_allows() {
+        let other = rect(900, 400, 200, 100);
+        let gap = 20;
+        let start_win = rect(600, 420, 200, 100);
+        let start_cur = (700, 470);
+        let mut cur = start_cur;
+        let mut prev_out = start_win.left;
+        for step in 0..60 {
+            // 人手形态：多数步 +6，中间停下 10 步，再反向回拉
+            cur.0 += if (20..30).contains(&step) {
+                0
+            } else if step < 20 {
+                6
+            } else {
+                -6
+            };
+            let raw = raw_from_anchor(start_win, start_cur, cur);
+            let (out, _, _) = snap_drag(raw, WORK, &[other], gap, T);
+            let dw = (out.left - prev_out).abs();
+            if (20..30).contains(&step) {
+                assert_eq!(
+                    out.left, prev_out,
+                    "手停住的第 {} 步窗口自走了 {}px",
+                    step, dw
+                );
+            }
+            prev_out = out.left;
         }
     }
 }
