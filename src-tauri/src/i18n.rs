@@ -93,7 +93,7 @@ pub enum Key {
     ManagerOnly,
     LogWindowOnly,
     UnloadBeforeRemove,
-    RemoveSkinFailed,
+    RemoveSkinBusy,
     UnloadBeforeDuplicate,
     DuplicateSkinFailed,
     SourceSkinMissing,
@@ -275,7 +275,9 @@ fn zh(key: Key) -> &'static str {
         Key::ManagerOnly => "该命令仅允许管理器窗口调用",
         Key::LogWindowOnly => "该命令仅允许日志窗口调用",
         Key::UnloadBeforeRemove => "请先卸载皮肤再删除",
-        Key::RemoveSkinFailed => "删除皮肤失败: {}",
+        Key::RemoveSkinBusy => {
+            "皮肤 \"{}\" 的文件夹正被占用，未能移除（{}）——关掉当前目录落在该文件夹里的终端/资源管理器窗口后重试"
+        }
         Key::UnloadBeforeDuplicate => "请先卸载皮肤再创建副本",
         Key::DuplicateSkinFailed => "创建副本失败: {}",
         Key::SourceSkinMissing => "源皮肤不存在，无法从源同步",
@@ -435,7 +437,9 @@ fn en(key: Key) -> &'static str {
         Key::ManagerOnly => "This command can only be called from the manager window",
         Key::LogWindowOnly => "This command can only be called from the log window",
         Key::UnloadBeforeRemove => "Unload the skin before removing it",
-        Key::RemoveSkinFailed => "Failed to remove skin: {}",
+        Key::RemoveSkinBusy => {
+            "The folder of skin \"{}\" is in use and was not removed ({}) — close any terminal or Explorer window whose current directory is inside it, then retry"
+        }
         Key::UnloadBeforeDuplicate => "Unload the skin before duplicating it",
         Key::DuplicateSkinFailed => "Failed to duplicate skin: {}",
         Key::SourceSkinMissing => "Source skin not found — cannot sync from source",
@@ -609,7 +613,7 @@ mod tests {
             Key::EntryTimeFormat,
             Key::InvalidWeekday,
             Key::DialogError,
-            Key::RemoveSkinFailed,
+            Key::RemoveSkinBusy,
             Key::DuplicateSkinFailed,
             Key::SyncCopyFailed,
             Key::LayoutNotFound,

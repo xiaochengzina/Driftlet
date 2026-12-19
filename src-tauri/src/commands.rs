@@ -2650,6 +2650,41 @@ pub async fn remove_skin(
     remove_skin_impl(app, skin_id).await
 }
 
+/// 移除皮肤目录：**先原子改名让位，再尽力物理删**（返回改名那一步的错误）。
+///
+/// Windows 的 `remove_dir_all` 是「逐个删文件、最后 rmdir」：目录被占用时
+/// （1.3.0 实测——某个 shell 的当前目录正好在皮肤文件夹里）文件已经删光、目录
+/// 还在，留下半删的空壳。改名是原子的，改不动就一点没动。
+///
+/// 让位成功后物理删失败只留警告：`.removed-` 前缀由启动清扫
+/// （`package::recover_interrupted_folder_ops`）兜底删除，不会永远占着盘；
+/// 而皮肤目录已不在扫描里，注册项清理照走，状态是一致的。
+pub(crate) fn remove_skin_folder(
+    skin_dir: &std::path::Path,
+    skin_id: &str,
+) -> Result<(), std::io::Error> {
+    let folder = skin_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| skin_id.to_string());
+    let aside = skin_dir
+        .parent()
+        .map(|p| p.join(format!(".removed-{}", folder)))
+        .unwrap_or_else(|| skin_dir.to_path_buf());
+    if aside.exists() {
+        // 上一次移除留下的待删副本会让 rename 撞名失败，先清掉
+        let _ = std::fs::remove_dir_all(&aside);
+    }
+    std::fs::rename(skin_dir, &aside)?;
+    if let Err(e) = std::fs::remove_dir_all(&aside) {
+        log::warn!(
+            "remove_skin: folder moved aside but not deleted yet (startup sweep will retry): {}",
+            e
+        );
+    }
+    Ok(())
+}
+
 /// remove_skin 的进程内实现（CLI 控制面走这条）。删的是用户磁盘上的皮肤目录，
 /// 不提供撤销——装回来得有那个包，而我们手上没有。
 pub(crate) async fn remove_skin_impl(app: AppHandle, skin_id: String) -> Result<(), String> {
@@ -2669,8 +2704,15 @@ pub(crate) async fn remove_skin_impl(app: AppHandle, skin_id: String) -> Result<
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     if let Some(skin_dir) = find_skin_dir(&state, &skin_id) {
-        std::fs::remove_dir_all(&skin_dir)
-            .map_err(|e| trf(&lang, Key::RemoveSkinFailed, &[&e.to_string()]))?;
+        // **先改名让位，再物理删**。Windows 的 remove_dir_all 是「逐个删文件、
+        // 最后 rmdir」：目录被占用时（1.3.0 实测——某个 shell 的当前目录正好在
+        // 皮肤文件夹里）前面的文件已经删光、目录还在，留下半删的空壳，而注册项
+        // 这次调用根本没动（返回 Err 早于改 config），要靠后续重扫与 prune 才对齐。
+        // 改名是原子的：改不动 = 一点没动，占用只是让删除失败而不是删一半。
+        if let Err(e) = remove_skin_folder(&skin_dir, &skin_id) {
+            // 改名失败最常见的原因就是占用，把可行动的提示带给调用方
+            return Err(trf(&lang, Key::RemoveSkinBusy, &[&skin_id, &e.to_string()]));
+        }
     }
     {
         let mut app_config = state.config.lock().unwrap_or_else(|e| e.into_inner());
@@ -4294,6 +4336,78 @@ mod tests {
     /// 打印机枚举探针：`EnumPrintersW` 的缓冲/对齐/默认机判定只能在真机上验，
     /// CI runner 没有打印机时只会回空清单。跑法：
     /// `cargo test -- --ignored probe_printers --nocapture`
+    /// 移除的顺序闸：**让位失败必须发生在任何注册项清理之前**。否则又回到
+    /// 「文件删了一半、config 已摘除」的中间态（1.3.0 实测症状）。
+    #[test]
+    fn remove_moves_folder_aside_before_touching_config() {
+        let src = include_str!("commands.rs");
+        let body = src
+            .split("pub(crate) async fn remove_skin_impl")
+            .nth(1)
+            .expect("remove_skin_impl 应存在")
+            .split(
+                "
+}
+",
+            )
+            .next()
+            .unwrap_or_default();
+        let aside = body.find("remove_skin_folder(").expect("移除应先改名让位");
+        let cfg = body
+            .find("loaded_skins.retain(")
+            .expect("注册项清理应在其后");
+        assert!(
+            aside < cfg,
+            "顺序倒了：让位失败时会留下「半删目录 + 已摘注册项」"
+        );
+    }
+
+    /// `remove_skin_folder` 的原子性：**改名让位失败时一个文件都不许动**。
+    /// Windows 的 remove_dir_all 是「先删文件、最后 rmdir」，目录被占用（实测是
+    /// 某个 shell 的当前目录在里面）时会留下文件已没、目录还在的半删空壳。
+    #[test]
+    fn remove_skin_folder_never_leaves_a_half_deleted_tree() {
+        let root = std::env::temp_dir().join(format!(
+            "driftlet-rm-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let skins = root.join("skins");
+        let skin = skins.join("gone-skin");
+        std::fs::create_dir_all(skin.join("sub")).unwrap();
+        std::fs::write(skin.join("index.html"), "<html></html>").unwrap();
+        std::fs::write(skin.join("sub/keep.txt"), "x").unwrap();
+
+        // ① 正常路径：目录消失，且不留 .removed- 残骸
+        remove_skin_folder(&skin, "gone-skin").unwrap();
+        assert!(!skin.exists(), "让位后原目录应消失");
+        assert!(
+            !skins.join(".removed-gone-skin").exists(),
+            "物理删应收尾，不留待删副本"
+        );
+
+        // ② 上一次移除留下的待删副本（.removed- 非空目录）先清掉，本次照样成功
+        std::fs::create_dir_all(&skin).unwrap();
+        std::fs::write(skin.join("index.html"), "<html></html>").unwrap();
+        let stale = skins.join(".removed-gone-skin");
+        std::fs::create_dir_all(stale.join("junk")).unwrap();
+        std::fs::write(stale.join("junk/left.txt"), "x").unwrap();
+        remove_skin_folder(&skin, "gone-skin").unwrap();
+        assert!(
+            !skin.exists() && !stale.exists(),
+            "旧残骸不该挡住移除: {:?}",
+            stale
+        );
+
+        // ③ 改名失败（源目录都不在）= 一点没动，报的是让位失败而不是静默成功
+        assert!(remove_skin_folder(&skin, "gone-skin").is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     #[ignore = "hardware probe — run manually with --nocapture"]
     fn probe_printers() {

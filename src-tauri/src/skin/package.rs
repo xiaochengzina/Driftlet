@@ -142,7 +142,9 @@ pub fn recover_interrupted_folder_ops(skins_dir: &Path) -> usize {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         let path = entry.path();
-        if name.starts_with(".staging-") {
+        // .staging-* 是纯半成品、.removed-* 是移除时让位出来的待删副本，
+        // 两者都不该在启动后还留着：一律删除（.removed- 里是用户已经同意删掉的东西）
+        if name.starts_with(".staging-") || name.starts_with(".removed-") {
             let _ = fs::remove_dir_all(&path);
             continue;
         }
@@ -1487,8 +1489,34 @@ mod tests {
         assert!(err.contains("index.html"), "unexpected error: {}", err);
     }
 
+    /// 移除让位留下的 `.removed-*` 属纯待删副本：启动清扫一律删除（不像 `.old`
+    /// 那样回滚——那是用户已经同意删掉的东西）。
+    #[test]
+    fn recover_sweeps_removed_asides() {
+        let skins = unique_dir("skins");
+        let trash = skins.join(".removed-gone");
+        fs::create_dir_all(trash.join("sub")).unwrap();
+        fs::write(trash.join("sub/x.txt"), "x").unwrap();
+        // 现役皮肤不受影响
+        let live = skins.join("live");
+        fs::create_dir_all(&live).unwrap();
+        fs::write(
+            live.join("skin.json"),
+            r#"{"id":"live","name":"L","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(live.join("index.html"), "<html></html>").unwrap();
+
+        recover_interrupted_folder_ops(&skins);
+        assert!(!trash.exists(), "待删副本没被清扫");
+        assert!(live.join("skin.json").exists(), "清扫不该动现役皮肤");
+
+        let _ = fs::remove_dir_all(&skins);
+    }
+
     /// 审查高危修复的启动恢复：.<folder>.old 旧副本还原（目标缺失/半成品
-    /// 形态都还原——A-H1 旧副本优先），.staging-* 纯垃圾清理，正常目录不动
+    /// 形态都还原——A-H1 旧副本优先），.staging-* 与 .removed-* 纯垃圾清理，
+    /// 正常目录不动
     #[test]
     fn recover_interrupted_folder_ops_restores_old_copy() {
         let skins = unique_dir("skins-recover");
