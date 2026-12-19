@@ -2672,7 +2672,7 @@ pub(crate) fn send_skin_event(
     app: &AppHandle,
     skin_id: &str,
     event_name: &str,
-    detail: &serde_json::Value,
+    detail_json: &str,
 ) -> Result<(), String> {
     use tauri::Manager;
     let state = app.state::<AppState>();
@@ -2681,8 +2681,7 @@ pub(crate) fn send_skin_event(
         .registry
         .get(skin_id)
         .ok_or_else(|| tr(&lang, Key::SkinNotLoaded).to_string())?;
-    let detail_json = serde_json::to_string(detail).map_err(|e| e.to_string())?;
-    let script = skin_event_script(event_name, &detail_json);
+    let script = skin_event_script(event_name, detail_json);
     // eval 失败只可能是窗口刚好被销毁，事件投递本就 fire-and-forget，不回传错误
     let _ = window.eval(&script);
     Ok(())

@@ -774,11 +774,17 @@ fn cli_event_name(raw: &str) -> Result<String, String> {
     Ok(format!("x-cli-{name}"))
 }
 
-/// detail 载荷：整段按 JSON 解析；解析不了就原样当文本放进 `{text: …}`。
-/// 上限 64 KB——这条通道是给皮肤信号的，不该变成搬运数据的口子。
-fn cli_event_payload(raw: Option<&str>) -> Result<serde_json::Value, String> {
+/// detail 载荷：返回**要嵌进脚本的 JSON 文本**。整段能按 JSON 解析就原样用你
+/// 给的文本，解析不了就包成 `{"text": …}`。上限 64 KB——这条通道是给皮肤信号的，
+/// 不该变成搬运数据的口子。
+///
+/// 为什么不做「解析成 Value 再序列化」：serde_json 没开 `preserve_order`，对象进
+/// 的是 BTreeMap → **键序被按字典序重排**（实测传 `note,n` 皮肤收到 `n,note`）。
+/// 按字符串比对的皮肤会踩。所以这里只**校验**能解析，落地用原文；不开全局
+/// preserve_order（那会让 config.json 与所有 IPC 对象的键序一起变，diff 噪声铺满全仓）。
+fn cli_event_payload(raw: Option<&str>) -> Result<String, String> {
     let Some(text) = raw else {
-        return Ok(serde_json::json!({}));
+        return Ok("{}".to_string());
     };
     let chars = text.chars().count();
     if chars > 65_536 {
@@ -786,8 +792,10 @@ fn cli_event_payload(raw: Option<&str>) -> Result<serde_json::Value, String> {
             "the event payload is too long ({chars} characters; the limit is 65536)"
         ));
     }
-    Ok(serde_json::from_str::<serde_json::Value>(text)
-        .unwrap_or_else(|_| serde_json::json!({ "text": text })))
+    Ok(match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(_) => text.to_string(),
+        Err(_) => serde_json::json!({ "text": text }).to_string(),
+    })
 }
 
 /// `send-event <皮肤 id> <事件名> [json]`：向**已加载**的皮肤页面投递一条自定义
@@ -1561,17 +1569,24 @@ mod tests {
             assert!(cli_event_name(bad).is_err(), "该拒的没拒: {bad}");
         }
         assert!(cli_event_name(&"x".repeat(65)).is_err());
-        // 载荷：合法 JSON 原样进 detail，裸词包成 {text}，超长拒收
+        // 载荷：合法 JSON **原文**进 detail（键序是你写的顺序，宿主不重排——
+        // serde_json 没开 preserve_order，解析再序列化会把 {note,n} 变成 {n,note}）
         assert_eq!(
-            cli_event_payload(Some(r#"{"n":3,"on":true}"#)).unwrap(),
-            serde_json::json!({"n": 3, "on": true})
+            cli_event_payload(Some(r#"{"note":"hi","n":3,"z":1,"a":2}"#)).unwrap(),
+            r#"{"note":"hi","n":3,"z":1,"a":2}"#
         );
+        // 裸词包成 {text}，超长拒收，缺载荷给空对象
         assert_eq!(
             cli_event_payload(Some("sora")).unwrap(),
-            serde_json::json!({"text": "sora"})
+            r#"{"text":"sora"}"#
         );
-        assert_eq!(cli_event_payload(None).unwrap(), serde_json::json!({}));
+        assert_eq!(cli_event_payload(None).unwrap(), "{}");
         assert!(cli_event_payload(Some(&"y".repeat(65_537))).is_err());
+        // 畸形 JSON（如尾随垃圾）不会原文嵌入——那是脚本注入面
+        assert_eq!(
+            cli_event_payload(Some(r#"{"a":1};alert(1)//"#)).unwrap(),
+            r#"{"text":"{\"a\":1};alert(1)//"}"#
+        );
     }
 
     /// 布局解析三档：id 命中 > 名字唯一命中 > 名字歧义拒绝 / 无命中报错。
