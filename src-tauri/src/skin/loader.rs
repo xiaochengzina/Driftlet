@@ -637,7 +637,9 @@ mod tests {
             .iter()
             .find(|s| s.id == "controls-demo")
             .expect("controls-demo must parse");
-        assert!(demo.manifest.settings.len() >= 11);
+        // 数字对表当前控件类型总数（24 种：1.3.0 加了 gpu_adapter / printer）——
+        // 新增一种就得同时补进 demos/controls-demo，这条断言才会跟着涨
+        assert_eq!(demo.manifest.settings.len(), 24);
         let values = effective_settings(&demo.manifest, None);
         for def in &demo.manifest.settings {
             assert!(
