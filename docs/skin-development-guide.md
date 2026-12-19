@@ -1260,6 +1260,7 @@ driftlet.exe window my-skin             :: window config (position / size / zoom
 driftlet.exe set-window my-skin x=200 opacity=0.8 always_on_top=true
 driftlet.exe send-event my-skin refresh {"n":3}  # send a custom event into the skin page (it arrives as x-cli-refresh)
 driftlet.exe logs                       :: host warnings plus skin console errors, one per line
+driftlet.exe logs 50 cli warn           :: only command-line sourced warn rows (a number is the watermark; level words and source substrings go anywhere)
 driftlet.exe set-setting my-skin theme sora
 driftlet.exe apply-layout work          :: apply a layout preset by name or id
 driftlet.exe load my-skin

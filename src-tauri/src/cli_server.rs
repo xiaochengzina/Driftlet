@@ -407,7 +407,10 @@ pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
         return Response::err(code::UNKNOWN_OP, format!("unknown command: {}", req.op));
     };
     if op.tier() == Tier::Write && !control_enabled(app) {
-        cli_note(format!("cli: write op {} refused — control disabled", op.name()));
+        cli_note(format!(
+            "cli: write op {} refused — control disabled",
+            op.name()
+        ));
         return Response::err(
             code::CONTROL_DISABLED,
             "command-line control is off: enable 'Allow command-line control of this Driftlet' in the manager under Settings -> Advanced",
@@ -1221,6 +1224,36 @@ const LOGS_DEFAULT_ROWS: usize = 50;
 const LOGS_MAX_ROWS: usize = 500;
 
 /// 读缓冲并分页（判据见上方的 `logs` 说明块）。
+/// 从 `logs` 的位置参数里分出过滤器（顺序随意，只看形态）：纯数字 = 增量轮询的
+/// after-seq；`info`/`warn`/`error` = 级别；其余 = 来源子串（`cli` 只看命令行记录、
+/// `skin:` 看全部皮肤、`isles-clock` 只看某一张）。审计行与真实警告混在一个缓冲里，
+/// 没有过滤就得人工翻（1.3.0 实测：用过 CLI 之后 backend/warn 一片）。
+fn log_filters(items: &[serde_json::Value]) -> (u64, Option<String>, Option<String>) {
+    let mut after = 0u64;
+    let mut source: Option<String> = None;
+    let mut level: Option<String> = None;
+    for item in items {
+        let Some(text) = item.as_str() else {
+            continue;
+        };
+        let t = text.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if let Ok(n) = t.parse::<u64>() {
+            after = n;
+            continue;
+        }
+        let lower = t.to_ascii_lowercase();
+        if matches!(lower.as_str(), "info" | "warn" | "error") {
+            level = Some(lower);
+        } else {
+            source = Some(lower);
+        }
+    }
+    (after, source, level)
+}
+
 fn logs(app: &AppHandle, args: serde_json::Value) -> Response {
     let _ = app;
     let want = u64_at(&args, 0)
@@ -1228,16 +1261,37 @@ fn logs(app: &AppHandle, args: serde_json::Value) -> Response {
         .unwrap_or(LOGS_DEFAULT_ROWS)
         .clamp(1, LOGS_MAX_ROWS);
     // after-seq 让 agent 增量轮询：上一次答里的 newestSeq 原样传回来即可
-    let after = u64_at(&args, 1).unwrap_or(0);
+    let rest: Vec<serde_json::Value> = args
+        .as_array()
+        .map(|a| a.iter().skip(1).cloned().collect())
+        .unwrap_or_default();
+    let (after, source, level) = log_filters(&rest);
     let all = crate::app_log::entries();
     let newest = all.last().map(|e| e.seq).unwrap_or(0);
-    let fresh: Vec<&crate::app_log::LogEntry> = all.iter().filter(|e| e.seq > after).collect();
+    let fresh: Vec<&crate::app_log::LogEntry> = all
+        .iter()
+        .filter(|e| e.seq > after)
+        .filter(|e| {
+            source
+                .as_deref()
+                .map(|s| e.source.to_lowercase().contains(s))
+                .unwrap_or(true)
+        })
+        .filter(|e| {
+            level
+                .as_deref()
+                .map(|l| format!("{:?}", e.level).to_ascii_lowercase() == l)
+                .unwrap_or(true)
+        })
+        .collect();
     // 取最新 want 条，但按时间正序输出（agent 顺着读就是事件顺序）
-    let skipped = fresh.len().saturating_sub(want);
+    let matched = fresh.len();
+    let skipped = matched.saturating_sub(want);
     let page: Vec<&crate::app_log::LogEntry> = fresh.into_iter().skip(skipped).collect();
     Response::ok(serde_json::json!({
         "count": page.len(),
         "newestSeq": newest,
+        "matched": matched,
         "droppedOlder": skipped,
         "entries": page
             .iter()
@@ -1466,6 +1520,26 @@ mod tests {
             ..info
         };
         assert!(prev_window_patch(&unset, &["x".into(), "y".into()]).is_empty());
+    }
+
+    /// `logs` 的过滤器只看形态、不看位置：数字=轮询水位、级别词=级别、其余=来源。
+    #[test]
+    fn log_filters_ignore_argument_order() {
+        use serde_json::json;
+        let v = |items: &[&str]| log_filters(&items.iter().map(|s| json!(s)).collect::<Vec<_>>());
+        assert_eq!(v(&[]), (0, None, None));
+        assert_eq!(v(&["42"]), (42, None, None));
+        assert_eq!(v(&["cli", "42"]), (42, Some("cli".into()), None));
+        assert_eq!(v(&["42", "WARN"]), (42, None, Some("warn".into())));
+        // 位置随意
+        assert_eq!(
+            v(&["warn", "skin:"]),
+            (0, Some("skin:".into()), Some("warn".into()))
+        );
+        // 皮肤 id 当来源子串用
+        assert_eq!(v(&["Isles-Clock"]).1, Some("isles-clock".into()));
+        // 空串与空白不吃掉任何一档
+        assert_eq!(v(&["", "  "]), (0, None, None));
     }
 
     /// `send-event` 的入参形状：名字白名单 + 前缀，载荷 JSON 优先、回落文本。

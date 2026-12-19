@@ -165,8 +165,8 @@ impl Op {
                 "change window config keys, all validated before anything is applied; placement spells as always_on_top=true / on_desktop=true or placement=top|desktop. Undoable",
             ),
             Op::Logs => (
-                "[count] [after seq]",
-                "read the log buffer (host warnings plus skin console errors), newest first; pass the newestSeq from a previous answer to poll only new lines; capped at 500",
+                "[count] [after seq] [filter]...",
+                "read the log buffer (host warnings plus skin console errors), newest first; pass the newestSeq from a previous answer to poll only new lines, and add info/warn/error or a source substring (cli, skin:, one skin id) to filter; capped at 500",
             ),
             Op::BackupExport => (
                 "<destination zip path>",
