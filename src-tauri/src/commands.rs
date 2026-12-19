@@ -1259,7 +1259,14 @@ pub(crate) fn validate_custom_setting(
             if let Some(max) = def.max {
                 n = n.min(max);
             }
-            Ok(serde_json::json!(n))
+            // 整数值折回整数落盘。这条分支统一按 f64 处理，serde 于是把 45 写成
+            // `45.0`——皮肤侧 Number() 无碍，但肉眼比对 settings.json 时会怀疑
+            // 「到底写进去没有」（1.3.0 实测）。带小数的值（滑块 0.5 之类）不受影响。
+            Ok(if n.fract() == 0.0 && n.abs() < 9e15 {
+                Value::from(n as i64)
+            } else {
+                Value::from(n)
+            })
         }
         SkinSettingKind::Text => {
             let s = require_str(def, value, Key::WhatText, lang)?;
@@ -4624,6 +4631,8 @@ mod tests {
         assert!(validate_custom_setting_zh(&d, &serde_json::json!("#gg3333ff")).is_err());
     }
 
+    /// 数值设置校验后落盘：整数值不留 `.0`（`45.0` 会让人怀疑没写进去，1.3.0
+    /// 实测），带小数的值原样保留。
     #[test]
     fn slider_clamps_to_bounds() {
         let mut d = def(SkinSettingKind::Slider);
@@ -4631,15 +4640,22 @@ mod tests {
         d.max = Some(100.0);
         assert_eq!(
             validate_custom_setting_zh(&d, &serde_json::json!(150)).unwrap(),
-            serde_json::json!(100.0)
+            serde_json::json!(100)
         );
         assert_eq!(
             validate_custom_setting_zh(&d, &serde_json::json!(-5)).unwrap(),
-            serde_json::json!(0.0)
+            serde_json::json!(0)
         );
         assert_eq!(
             validate_custom_setting_zh(&d, &serde_json::json!(60)).unwrap(),
-            serde_json::json!(60.0)
+            serde_json::json!(60)
+        );
+        let mut e = def(SkinSettingKind::Slider);
+        e.min = Some(0.0);
+        e.max = Some(1.0);
+        assert_eq!(
+            validate_custom_setting_zh(&e, &serde_json::json!(0.5)).unwrap(),
+            serde_json::json!(0.5)
         );
     }
 
