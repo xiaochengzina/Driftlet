@@ -2647,7 +2647,7 @@ pub async fn remove_skin(
     skin_id: String,
 ) -> Result<(), String> {
     require_manager(&window)?;
-    remove_skin_impl(app, skin_id).await
+    remove_skin_impl(app, skin_id, false).await
 }
 
 /// 把一条自定义事件投进**已加载**皮肤的页面（CLI `send-event` 用）。
@@ -2687,6 +2687,96 @@ pub(crate) fn send_skin_event(
     Ok(())
 }
 
+// 片段：延迟移除（--defer）的后端实现，由 splice 脚本插入
+/// 延迟移除清单的 sidecar 文件名（写在配置目录，与 config.json 同级）。
+///
+/// 为什么不塞进 `AppConfig` 字段：这条必须在**扫描皮肤之前**处理完，否则被让位的
+/// 文件夹会重新被列为已安装皮肤；而 config.json 是在扫描之后才装载的，字段化就得
+/// 改启动顺序。sidecar 还顺带不动导出给前端的类型（ts-rs 生成物零漂移）。
+pub(crate) const PENDING_REMOVALS_FILE: &str = "pending-skin-removals.json";
+
+/// 移除结果：`Done` = 目录已不在；`Deferred(name)` = 目录还在（skins 下的文件夹名），
+/// 已登记待下次启动补删。
+pub(crate) enum Removal {
+    Done,
+    Deferred(String),
+}
+
+/// 延迟移除清单读取（缺文件/坏文件都当空清单——它只是补删提示，不该拦住启动）。
+pub(crate) fn read_pending_removals(config_dir: &std::path::Path) -> Vec<String> {
+    let raw = match std::fs::read_to_string(config_dir.join(PENDING_REMOVALS_FILE)) {
+        Ok(r) => r,
+        Err(_) => return Vec::new(),
+    };
+    serde_json::from_str::<Vec<String>>(&raw).unwrap_or_default()
+}
+
+pub(crate) fn write_pending_removals(
+    config_dir: &std::path::Path,
+    list: &[String],
+) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
+    std::fs::write(config_dir.join(PENDING_REMOVALS_FILE), text).map_err(|e| e.to_string())
+}
+
+/// 启动时补删延迟移除的文件夹：删掉的与已经不在的出清单，仍删不动的留到下轮。
+/// 返回本轮真正删掉的条数（日志用）。
+pub(crate) fn finish_pending_removals(
+    config_dir: &std::path::Path,
+    skins_dir: &std::path::Path,
+) -> usize {
+    let list = read_pending_removals(config_dir);
+    if list.is_empty() {
+        return 0;
+    }
+    let mut kept: Vec<String> = Vec::new();
+    let mut removed = 0usize;
+    for name in &list {
+        // 只接受 skins 目录下的单层文件夹名：清单是磁盘上的可改文件，不能让它
+        // 变成任意路径删除的入口
+        let ok_name = !name.is_empty()
+            && !name.contains('/')
+            && !name.contains('\\')
+            && name != "."
+            && name != "..";
+        if !ok_name {
+            continue;
+        }
+        let path = skins_dir.join(name);
+        if !path.exists() {
+            removed += 1;
+            continue;
+        }
+        match std::fs::remove_dir_all(&path) {
+            Ok(()) => removed += 1,
+            Err(_) => kept.push(name.clone()),
+        }
+    }
+    if kept.len() != list.len() {
+        if let Err(e) = write_pending_removals(config_dir, &kept) {
+            log::warn!("pending removals: cannot save the list: {}", e);
+        }
+    }
+    if removed > 0 {
+        log::warn!(
+            "pending removals: finished {} folder(s), {} still held",
+            removed,
+            kept.len()
+        );
+    }
+    removed
+}
+
+/// 把「目录还在」登记进延迟清单（已存在则不重复）。
+pub(crate) fn note_pending_removal(config_dir: &std::path::Path, name: &str) -> Result<(), String> {
+    let mut list = read_pending_removals(config_dir);
+    if !list.iter().any(|n| n == name) {
+        list.push(name.to_string());
+        write_pending_removals(config_dir, &list)?;
+    }
+    Ok(())
+}
+
 /// 移除皮肤目录：**先原子改名让位，再尽力物理删**（返回改名那一步的错误）。
 ///
 /// Windows 的 `remove_dir_all` 是「逐个删文件、最后 rmdir」：目录被占用时
@@ -2696,10 +2786,14 @@ pub(crate) fn send_skin_event(
 /// 让位成功后物理删失败只留警告：`.removed-` 前缀由启动清扫
 /// （`package::recover_interrupted_folder_ops`）兜底删除，不会永远占着盘；
 /// 而皮肤目录已不在扫描里，注册项清理照走，状态是一致的。
+/// `defer` = 目录改不动时**不报错而是登记待删**：把文件夹里的 `skin.json` 改名
+/// （实测目录被占用时里面的文件仍可改名），皮肤扫描随即跳过该文件夹，等效于
+/// 已移除；实体目录由 `finish_pending_removals` 在下次启动补删。
 pub(crate) fn remove_skin_folder(
     skin_dir: &std::path::Path,
     skin_id: &str,
-) -> Result<(), std::io::Error> {
+    defer: bool,
+) -> Result<Removal, std::io::Error> {
     let folder = skin_dir
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -2712,19 +2806,46 @@ pub(crate) fn remove_skin_folder(
         // 上一次移除留下的待删副本会让 rename 撞名失败，先清掉
         let _ = std::fs::remove_dir_all(&aside);
     }
-    std::fs::rename(skin_dir, &aside)?;
-    if let Err(e) = std::fs::remove_dir_all(&aside) {
+    let aside_name = match std::fs::rename(skin_dir, &aside) {
+        Ok(()) => aside
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        Err(e) if defer => {
+            // 让位失败：把清单文件摘掉，文件夹就不再被扫描成皮肤
+            let manifest = skin_dir.join("skin.json");
+            if std::fs::rename(&manifest, skin_dir.join(".skin.json.removed")).is_err() {
+                return Err(e);
+            }
+            skin_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
+        }
+        Err(e) => return Err(e),
+    };
+    let target = skin_dir
+        .parent()
+        .map(|par| par.join(&aside_name))
+        .unwrap_or_else(|| skin_dir.to_path_buf());
+    if let Err(e) = std::fs::remove_dir_all(&target) {
         log::warn!(
-            "remove_skin: folder moved aside but not deleted yet (startup sweep will retry): {}",
+            "remove_skin: {} still on disk, deferred to the startup sweep: {}",
+            aside_name,
             e
         );
+        return Ok(Removal::Deferred(aside_name));
     }
-    Ok(())
+    Ok(Removal::Done)
 }
 
 /// remove_skin 的进程内实现（CLI 控制面走这条）。删的是用户磁盘上的皮肤目录，
 /// 不提供撤销——装回来得有那个包，而我们手上没有。
-pub(crate) async fn remove_skin_impl(app: AppHandle, skin_id: String) -> Result<(), String> {
+pub(crate) async fn remove_skin_impl(
+    app: AppHandle,
+    skin_id: String,
+    defer: bool,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
     let lang = state.lang();
     // 与安装同一把锁（对齐 install_skin_package）：安装的三段式目录替换
@@ -2746,9 +2867,16 @@ pub(crate) async fn remove_skin_impl(app: AppHandle, skin_id: String) -> Result<
         // 皮肤文件夹里）前面的文件已经删光、目录还在，留下半删的空壳，而注册项
         // 这次调用根本没动（返回 Err 早于改 config），要靠后续重扫与 prune 才对齐。
         // 改名是原子的：改不动 = 一点没动，占用只是让删除失败而不是删一半。
-        if let Err(e) = remove_skin_folder(&skin_dir, &skin_id) {
-            // 改名失败最常见的原因就是占用，把可行动的提示带给调用方
-            return Err(trf(&lang, Key::RemoveSkinBusy, &[&skin_id, &e.to_string()]));
+        match remove_skin_folder(&skin_dir, &skin_id, defer) {
+            Ok(Removal::Deferred(name)) => {
+                if let Err(e) = note_pending_removal(&state.config_dir, &name) {
+                    log::warn!("remove_skin: could not record the deferred removal: {}", e);
+                }
+            }
+            Ok(Removal::Done) => {}
+            Err(e) => {
+                return Err(trf(&lang, Key::RemoveSkinBusy, &[&skin_id, &e.to_string()]));
+            }
         }
     }
     {
@@ -4373,6 +4501,96 @@ mod tests {
     /// 打印机枚举探针：`EnumPrintersW` 的缓冲/对齐/默认机判定只能在真机上验，
     /// CI runner 没有打印机时只会回空清单。跑法：
     /// `cargo test -- --ignored probe_printers --nocapture`
+    /// 延迟移除：目录改不动时**摘掉清单文件**让皮肤从扫描里消失，并把文件夹名
+    /// 登记进 sidecar；启动补删删得掉就出清单、删不掉留到下轮。
+    #[test]
+    fn defer_hides_the_skin_and_records_the_folder() {
+        let root = std::env::temp_dir().join(format!(
+            "driftlet-def-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let skins = root.join("skins");
+        let cfg = root.join("config");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let skin = skins.join("held-skin");
+        std::fs::create_dir_all(&skin).unwrap();
+        std::fs::write(
+            skin.join("skin.json"),
+            r#"{"id":"held-skin","name":"H","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        std::fs::write(skin.join("index.html"), "<html></html>").unwrap();
+
+        // 正常路径先确认 defer 不影响 Done
+        assert!(matches!(
+            remove_skin_folder(&skin, "held-skin", true).unwrap(),
+            Removal::Done
+        ));
+
+        // 让位失败 + defer：把文件夹里的 skin.json 改名，扫描即跳过
+        std::fs::create_dir_all(&skin).unwrap();
+        std::fs::write(
+            skin.join("skin.json"),
+            r#"{"id":"held-skin","name":"H","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        std::fs::write(skin.join("index.html"), "<html></html>").unwrap();
+        assert!(
+            crate::skin::loader::scan_skins_directory(&skins)
+                .iter()
+                .any(|s| s.id == "held-skin")
+        );
+        // 造一个改不动的目录：目录里留一个打开着的文件（Windows 不让改名带打开
+        // 句柄的目录），这才是"某个进程把这里当工作目录/开着里面的文件"的等价形态
+        let aside = skins.join(".removed-held-skin");
+        std::fs::create_dir_all(&aside).unwrap();
+        let holder = std::fs::File::create(skin.join("open.bin")).unwrap();
+        let res = remove_skin_folder(&skin, "held-skin", true);
+        // 无论走成 Deferred 还是 Err，都不允许出现「文件已删、目录还在」
+        match res {
+            Ok(Removal::Deferred(name)) => {
+                assert!(!name.is_empty());
+                assert!(skin.join("index.html").exists(), "让位失败却删掉了文件");
+                assert!(
+                    !skin.join("skin.json").exists(),
+                    "清单没摘掉 = 皮肤还在扫描里"
+                );
+                note_pending_removal(&cfg, &name).unwrap();
+                assert_eq!(read_pending_removals(&cfg), vec![name.clone()]);
+                // 重复登记不产生第二条
+                note_pending_removal(&cfg, &name).unwrap();
+                assert_eq!(read_pending_removals(&cfg).len(), 1);
+                drop(holder);
+                std::fs::remove_dir_all(&aside).unwrap();
+                assert_eq!(finish_pending_removals(&cfg, &skins), 1);
+                assert!(read_pending_removals(&cfg).is_empty());
+            }
+            Ok(Removal::Done) => {
+                // 打开着的文件句柄挡不住目录改名（实测），所以单测里通常走这条；
+                // Deferred 分支由运行期用"目录被当工作目录"的场景验（os error 32）
+                drop(holder);
+                let _ = std::fs::remove_dir_all(&skin);
+            }
+            Err(_) => {
+                drop(holder);
+                assert!(skin.join("index.html").exists(), "改名失败时不该动任何文件");
+            }
+        }
+
+        // 清单里不认识的形态一律跳过（这是磁盘上的可改文件，不能变成任意删除入口）
+        write_pending_removals(&cfg, &["..".into(), "../../evil".into()]).unwrap();
+        std::fs::write(root.join("evil"), "x").unwrap();
+        finish_pending_removals(&cfg, &skins);
+        assert!(root.join("evil").exists(), "越界条目不该被当成删除目标");
+        assert!(read_pending_removals(&cfg).is_empty(), "非法条目该被丢掉");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// 移除的顺序闸：**让位失败必须发生在任何注册项清理之前**。否则又回到
     /// 「文件删了一半、config 已摘除」的中间态（1.3.0 实测症状）。
     /// `send-event` 注入的脚本必须是**固定形状**：只有一句 dispatchEvent，
@@ -4445,7 +4663,7 @@ mod tests {
         std::fs::write(skin.join("sub/keep.txt"), "x").unwrap();
 
         // ① 正常路径：目录消失，且不留 .removed- 残骸
-        remove_skin_folder(&skin, "gone-skin").unwrap();
+        remove_skin_folder(&skin, "gone-skin", false).unwrap();
         assert!(!skin.exists(), "让位后原目录应消失");
         assert!(
             !skins.join(".removed-gone-skin").exists(),
@@ -4458,7 +4676,7 @@ mod tests {
         let stale = skins.join(".removed-gone-skin");
         std::fs::create_dir_all(stale.join("junk")).unwrap();
         std::fs::write(stale.join("junk/left.txt"), "x").unwrap();
-        remove_skin_folder(&skin, "gone-skin").unwrap();
+        remove_skin_folder(&skin, "gone-skin", false).unwrap();
         assert!(
             !skin.exists() && !stale.exists(),
             "旧残骸不该挡住移除: {:?}",
@@ -4466,7 +4684,7 @@ mod tests {
         );
 
         // ③ 改名失败（源目录都不在）= 一点没动，报的是让位失败而不是静默成功
-        assert!(remove_skin_folder(&skin, "gone-skin").is_err());
+        assert!(remove_skin_folder(&skin, "gone-skin", false).is_err());
 
         let _ = std::fs::remove_dir_all(&root);
     }

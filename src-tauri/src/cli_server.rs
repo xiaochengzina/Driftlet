@@ -313,9 +313,11 @@ pub async fn undo_action(app: &tauri::AppHandle, id: u64) -> Result<String, Stri
             };
             r.map(|_| label)
         }
-        Inverse::RemoveSkin(sid) => crate::commands::remove_skin_impl(app.clone(), sid.clone())
-            .await
-            .map(|_| crate::i18n::trf(&lang, crate::i18n::Key::CliUndoRemoved, &[&sid])),
+        Inverse::RemoveSkin(sid) => {
+            crate::commands::remove_skin_impl(app.clone(), sid.clone(), false)
+                .await
+                .map(|_| crate::i18n::trf(&lang, crate::i18n::Key::CliUndoRemoved, &[&sid]))
+        }
         Inverse::ApplyLayout(preset) => {
             let n = preset.skins.len().to_string();
             crate::commands::apply_layout_preset(app, &preset)
@@ -760,6 +762,23 @@ fn caller_holds_folder(cwd: Option<&str>, folder: &std::path::Path) -> bool {
     false
 }
 
+/// 延迟登记结果：清单里出现「这个文件夹」或它的让位副本时回显其名字。
+/// `folder` 必须由调用方在**动手之前**取——延迟路径会把文件夹里的 `skin.json`
+/// 改名，之后扫描再也看不见它（1.3.0 实测第一版就栽在这里，回显恒为空）。
+fn deferred_folder(app: &AppHandle, folder: Option<&str>) -> String {
+    use tauri::Manager;
+    let state = app.state::<crate::AppState>();
+    let pending = crate::commands::read_pending_removals(&state.config_dir);
+    let candidates: Vec<String> = folder
+        .map(|f| vec![f.to_string(), format!(".removed-{}", f)])
+        .unwrap_or_default();
+    pending
+        .iter()
+        .find(|n| candidates.iter().any(|c| c == *n))
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// `remove <皮肤 id> [--defer]`。
 fn remove(app: &AppHandle, args: serde_json::Value, cwd: Option<&str>) -> Response {
     use tauri::Manager;
@@ -770,12 +789,36 @@ fn remove(app: &AppHandle, args: serde_json::Value, cwd: Option<&str>) -> Respon
     else {
         return Response::err(code::BAD_REQUEST, "remove needs a skin id");
     };
+    let defer = args
+        .as_array()
+        .map(|a| a.iter().skip(1).any(|v| v.as_str() == Some("--defer")))
+        .unwrap_or(false);
+    // 动手之前取文件夹名（延迟路径改完清单文件后扫描就看不见它了）
+    let folder_before = {
+        use tauri::Manager;
+        let state = app.state::<crate::AppState>();
+        crate::skin::loader::scan_skins_directory(&state.skins_dir)
+            .into_iter()
+            .find(|sk| sk.id == sid)
+            .and_then(|sk| {
+                sk.directory
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+            })
+    };
     let res = tauri::async_runtime::block_on(crate::commands::remove_skin_impl(
         app.clone(),
         sid.to_string(),
+        defer,
     ));
     match res {
-        Ok(()) => ok_action(app, Op::Remove, sid, None, serde_json::Value::Null),
+        Ok(()) => ok_action(
+            app,
+            Op::Remove,
+            sid,
+            None,
+            serde_json::json!({ "deferredFolder": deferred_folder(app, folder_before.as_deref()) }),
+        ),
         Err(e) => {
             // 「关掉把当前目录落在里面的窗口」这句提示对人是够的，对 agent 不够：
             // 占用者往往就是发起方自己的 shell（实测会话 CWD = 皮肤目录）。服务端

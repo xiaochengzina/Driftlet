@@ -137,8 +137,8 @@ impl Op {
                 "install a skin package (relative paths resolve against your current directory)",
             ),
             Op::Remove => (
-                "<skin id>",
-                "delete the skin folder; unload it first. Cannot be undone",
+                "<skin id> [--defer]",
+                "delete the skin folder; unload it first. Add --defer when the folder is locked: the skin is removed from the app immediately and the folder gets deleted by the startup sweep. Cannot be undone",
             ),
             Op::ApplyLayout => (
                 "<layout id or name>",

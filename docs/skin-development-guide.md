@@ -1266,6 +1266,7 @@ driftlet.exe apply-layout work          :: apply a layout preset by name or id
 driftlet.exe load my-skin
 driftlet.exe unload my-skin
 driftlet.exe install D:\out\my-skin-1.0.0.dskin
+driftlet.exe remove my-skin --defer      # folder locked: detach now, the startup sweep deletes it later
 ```
 
 Five things to know:

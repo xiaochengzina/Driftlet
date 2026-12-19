@@ -231,12 +231,20 @@ pub fn run() {
                 // 逐文件夹暂存残留恢复（.<folder>.old / .staging-*）——
                 // 选择性导入/从源同步/包安装的崩溃现场，同 A-H1 语义
                 crate::skin::package::recover_interrupted_folder_ops(&exe_dir.join("skins"));
+                crate::commands::finish_pending_removals(
+                    &exe_dir.join("config"),
+                    &exe_dir.join("skins"),
+                );
             }
             crate::backup::rollback_interrupted_import(
                 &app_data_dir.join("config"),
                 &app_data_dir.join("skins"),
             );
             crate::skin::package::recover_interrupted_folder_ops(&app_data_dir.join("skins"));
+            crate::commands::finish_pending_removals(
+                &app_data_dir.join("config"),
+                &app_data_dir.join("skins"),
+            );
 
             let skins_dir = resolve_portable_dir(&app_data_dir, "skins");
             let config_dir = resolve_portable_dir(&app_data_dir, "config");
