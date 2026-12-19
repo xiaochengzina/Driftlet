@@ -2650,6 +2650,44 @@ pub async fn remove_skin(
     remove_skin_impl(app, skin_id).await
 }
 
+/// 把一条自定义事件投进**已加载**皮肤的页面（CLI `send-event` 用）。
+///
+/// 这是宿主写死的固定脚本（与 `push_skin_setting` 等处同一形状，属《关键机制》
+/// 宿主信任清单），不做任意 JS 执行：调用方只能给事件名与 detail，页面里跑的
+/// 永远是这一句 dispatchEvent。所以它**不给调用方任何皮肤能力**——皮肤能做什么
+/// 由它自己 skin.json 的声明决定，而这里不会替它调 `__DESK_PP__.invoke`。
+/// 皮肤不监听这个名字就什么都没发生，回了什么要靠 `logs` 读。
+/// 投递给皮肤的那一句脚本（纯函数，形状有单测钉住）。名字与 detail 都走
+/// serde 的字面量化，调用方给什么都不会变成可执行片段。
+fn skin_event_script(event_name: &str, detail_json: &str) -> String {
+    let name_lit = serde_json::to_string(event_name).unwrap_or_else(|_| String::from("\"\""));
+    format!(
+        "(function(){{var n={name_lit},d={detail};document.dispatchEvent(new CustomEvent(n,{{detail:d}}));}})();",
+        name_lit = name_lit,
+        detail = detail_json,
+    )
+}
+
+pub(crate) fn send_skin_event(
+    app: &AppHandle,
+    skin_id: &str,
+    event_name: &str,
+    detail: &serde_json::Value,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let lang = state.lang();
+    let window = state
+        .registry
+        .get(skin_id)
+        .ok_or_else(|| tr(&lang, Key::SkinNotLoaded).to_string())?;
+    let detail_json = serde_json::to_string(detail).map_err(|e| e.to_string())?;
+    let script = skin_event_script(event_name, &detail_json);
+    // eval 失败只可能是窗口刚好被销毁，事件投递本就 fire-and-forget，不回传错误
+    let _ = window.eval(&script);
+    Ok(())
+}
+
 /// 移除皮肤目录：**先原子改名让位，再尽力物理删**（返回改名那一步的错误）。
 ///
 /// Windows 的 `remove_dir_all` 是「逐个删文件、最后 rmdir」：目录被占用时
@@ -4338,6 +4376,32 @@ mod tests {
     /// `cargo test -- --ignored probe_printers --nocapture`
     /// 移除的顺序闸：**让位失败必须发生在任何注册项清理之前**。否则又回到
     /// 「文件删了一半、config 已摘除」的中间态（1.3.0 实测症状）。
+    /// `send-event` 注入的脚本必须是**固定形状**：只有一句 dispatchEvent，
+    /// 名字与 detail 都成字面量——这是它与「任意 eval」的全部区别。
+    #[test]
+    fn skin_event_script_is_a_fixed_dispatch_shape() {
+        let detail = serde_json::to_string(&serde_json::json!({"a": "b<c};alert(1)//"})).unwrap();
+        let script = skin_event_script("x-cli-refresh", &detail);
+        assert!(
+            script.starts_with("(function(){var n=\"x-cli-refresh\",d="),
+            "{}",
+            script
+        );
+        assert!(
+            script.ends_with(";document.dispatchEvent(new CustomEvent(n,{detail:d}));})();"),
+            "{}",
+            script
+        );
+        // 载荷里的危险片段全被关在字符串字面量里：可执行语句数没变
+        assert_eq!(script.matches("dispatchEvent").count(), 1);
+        assert!(!script.contains("alert(1);"), "载荷逃出了字符串: {script}");
+        assert!(script.contains("alert(1)"), "载荷本身该原样保留");
+        // 名字里的引号转义掉，不会提前收尾
+        let sneaky = skin_event_script("a\";evil();", &serde_json::to_string(&1).unwrap());
+        assert_eq!(sneaky.matches("evil").count(), 1, "{sneaky}");
+        assert!(sneaky.contains("\\"), "引号没转义: {sneaky}");
+    }
+
     #[test]
     fn remove_moves_folder_aside_before_touching_config() {
         let src = include_str!("commands.rs");

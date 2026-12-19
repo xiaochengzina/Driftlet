@@ -413,6 +413,7 @@ fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
         Op::SetSetting => set_setting(app, args),
         Op::Window => window(app, args),
         Op::SetWindow => set_window(app, args),
+        Op::SendEvent => send_event(app, args),
         Op::Logs => logs(app, args),
         Op::Install => install(app, args),
         Op::Remove => remove(app, args),
@@ -734,6 +735,75 @@ fn remove(app: &AppHandle, args: serde_json::Value) -> Response {
 /// 撤销就是把那份快照再应用一次（快照不落进 cfg.layouts，不污染用户的方案列表）。
 /// `layouts`：列出布局方案。补这条的理由见 `cli_proto::Op::Layouts`——id 形如
 /// `l-<毫秒时间戳>`，人手打不出来，命令行此前没有任何途径读到它，套布局只能先翻
+/// 事件名的字符集与加前缀规则（宿主命名空间 `desk-*` 因此撞不上）。纯函数便于单测。
+fn cli_event_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().count() > 64 {
+        return Err("an event name needs 1-64 characters".to_string());
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(format!(
+            "event name may only use letters, digits, '-', '_' and '.': got '{raw}'"
+        ));
+    }
+    Ok(format!("x-cli-{name}"))
+}
+
+/// detail 载荷：整段按 JSON 解析；解析不了就原样当文本放进 `{text: …}`。
+/// 上限 64 KB——这条通道是给皮肤信号的，不该变成搬运数据的口子。
+fn cli_event_payload(raw: Option<&str>) -> Result<serde_json::Value, String> {
+    let Some(text) = raw else {
+        return Ok(serde_json::json!({}));
+    };
+    let chars = text.chars().count();
+    if chars > 65_536 {
+        return Err(format!(
+            "the event payload is too long ({chars} characters; the limit is 65536)"
+        ));
+    }
+    Ok(serde_json::from_str::<serde_json::Value>(text)
+        .unwrap_or_else(|_| serde_json::json!({ "text": text })))
+}
+
+/// `send-event <皮肤 id> <事件名> [json]`：向**已加载**的皮肤页面投递一条自定义
+/// 事件（皮肤侧监听名 = `x-cli-<事件名>`）。
+fn send_event(app: &AppHandle, args: serde_json::Value) -> Response {
+    let Some(items) = args.as_array() else {
+        return Response::err(
+            code::BAD_REQUEST,
+            "send-event needs: <skin id> <event name> [json payload]",
+        );
+    };
+    let (Some(sid), Some(raw_name)) = (
+        items.first().and_then(|v| v.as_str()),
+        items.get(1).and_then(|v| v.as_str()),
+    ) else {
+        return Response::err(code::BAD_REQUEST, "skin id and event name must be strings");
+    };
+    let name = match cli_event_name(raw_name) {
+        Ok(n) => n,
+        Err(e) => return Response::err(code::BAD_REQUEST, e),
+    };
+    let detail = match cli_event_payload(items.get(2).and_then(|v| v.as_str())) {
+        Ok(d) => d,
+        Err(e) => return Response::err(code::BAD_REQUEST, e),
+    };
+    match crate::commands::send_skin_event(app, sid, &name, &detail) {
+        // 没有可靠逆操作：皮肤收到事件后做了什么，宿主不知道，所以不给 undoId
+        Ok(()) => ok_action(
+            app,
+            Op::SendEvent,
+            sid,
+            None,
+            serde_json::json!({ "event": name }),
+        ),
+        Err(e) => Response::err(code::EXEC_FAILED, e),
+    }
+}
+
 /// config.json。
 fn layouts(app: &AppHandle, _args: serde_json::Value) -> Response {
     use tauri::Manager;
@@ -1377,6 +1447,31 @@ mod tests {
             ..info
         };
         assert!(prev_window_patch(&unset, &["x".into(), "y".into()]).is_empty());
+    }
+
+    /// `send-event` 的入参形状：名字白名单 + 前缀，载荷 JSON 优先、回落文本。
+    #[test]
+    fn send_event_names_and_payloads_are_constrained() {
+        // 前缀保证与宿主 desk-* 事件命名空间不撞
+        assert_eq!(cli_event_name("refresh").unwrap(), "x-cli-refresh");
+        // 前后空白吃掉，点号/下划线留给「按皮肤自己的函数名命名」的用法
+        assert_eq!(cli_event_name(" tick_once ").unwrap(), "x-cli-tick_once");
+        // 能逃出名界的字符一律拒（脚本里名字是 JSON 字符串，字符集收紧是双保险）
+        for bad in ["", "   ", "a b", "a'b", "a\"b", "a;b", "a</script>", "事件"] {
+            assert!(cli_event_name(bad).is_err(), "该拒的没拒: {bad}");
+        }
+        assert!(cli_event_name(&"x".repeat(65)).is_err());
+        // 载荷：合法 JSON 原样进 detail，裸词包成 {text}，超长拒收
+        assert_eq!(
+            cli_event_payload(Some(r#"{"n":3,"on":true}"#)).unwrap(),
+            serde_json::json!({"n": 3, "on": true})
+        );
+        assert_eq!(
+            cli_event_payload(Some("sora")).unwrap(),
+            serde_json::json!({"text": "sora"})
+        );
+        assert_eq!(cli_event_payload(None).unwrap(), serde_json::json!({}));
+        assert!(cli_event_payload(Some(&"y".repeat(65_537))).is_err());
     }
 
     /// 布局解析三档：id 命中 > 名字唯一命中 > 名字歧义拒绝 / 无命中报错。

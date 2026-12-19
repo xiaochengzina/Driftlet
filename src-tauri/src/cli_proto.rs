@@ -40,6 +40,7 @@ pub enum Op {
     SetSetting,
     Window,
     SetWindow,
+    SendEvent,
     Logs,
     BackupExport,
     BackupImport,
@@ -62,6 +63,7 @@ impl Op {
             Op::SetSetting => "set-setting",
             Op::Window => "window",
             Op::SetWindow => "set-window",
+            Op::SendEvent => "send-event",
             Op::Logs => "logs",
             Op::BackupExport => "backup-export",
             Op::BackupImport => "backup-import",
@@ -82,6 +84,7 @@ impl Op {
         Op::SetSetting,
         Op::Window,
         Op::SetWindow,
+        Op::SendEvent,
         Op::Logs,
         Op::BackupExport,
         Op::BackupImport,
@@ -152,6 +155,10 @@ impl Op {
             Op::Window => (
                 "<skin id>",
                 "read a skin's window config (position / size / zoom / opacity / placement / lock / click-through) - the same keys set-window takes",
+            ),
+            Op::SendEvent => (
+                "<skin id> <event name> [json]",
+                "dispatch a custom event into a loaded skin's page; the skin sees it as x-cli-<name> and only reacts if it chose to listen - no host capability is granted to the caller; what the skin reports back shows up in `logs`. Cannot be undone",
             ),
             Op::SetWindow => (
                 "<skin id> <key=value> [...]",
@@ -314,6 +321,11 @@ mod tests {
         // logs 是读，但档位必须是 Write：日志行会带路径与 URL，只读档不受开关
         // 限制，等于给任意同用户进程开一条常开的出口
         assert_eq!(Op::Logs.tier(), Tier::Write);
+        assert_eq!(Op::SendEvent.tier(), Tier::Write);
+        assert!(
+            !Op::SendEvent.undoable(),
+            "事件发出去后皮肤做了什么不可知，没有可靠逆操作"
+        );
         // window 只给几何与层级，跟着 list 走读档；set-window 才是写
         assert_eq!(Op::Window.tier(), Tier::Read);
         assert_eq!(Op::Layouts.tier(), Tier::Read);

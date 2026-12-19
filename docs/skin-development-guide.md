@@ -1258,6 +1258,7 @@ driftlet.exe list my-skin           :: each setting's current value, its source 
 driftlet.exe layouts                    :: layout presets (id / skin count / name)
 driftlet.exe window my-skin             :: window config (position / size / zoom / opacity / placement / lock / click-through)
 driftlet.exe set-window my-skin x=200 opacity=0.8 always_on_top=true
+driftlet.exe send-event my-skin refresh {"n":3}  # send a custom event into the skin page (it arrives as x-cli-refresh)
 driftlet.exe logs                       :: host warnings plus skin console errors, one per line
 driftlet.exe set-setting my-skin theme sora
 driftlet.exe apply-layout work          :: apply a layout preset by name or id
@@ -1266,11 +1267,12 @@ driftlet.exe unload my-skin
 driftlet.exe install D:\out\my-skin-1.0.0.dskin
 ```
 
-Four things to know:
+Five things to know:
 
 - **Write operations need the switch first**: Settings → Advanced → "Allow command-line control of this Driftlet" (off by default). `status` / `list` need nothing (`logs` is a read as well, but log lines carry paths and URLs, so it follows the switch).
 - **`--json` gives machine-readable results** (`ok` / `data` / `error.code`). Error codes are stable, so branch on the code rather than parsing human text.
 - **Window properties go through `window` / `set-window`, not through a `skin.json` setting**: always-on-top, opacity, position and size are host capabilities, and `set-window` takes exactly the same keys as the bridge's `skin_set_window_config` patch (same validation, same landing point). `set-setting` only accepts keys declared in `skin.json`, and when it hits a host window property name it points you at `set-window`.
+- **To let the command line poke your skin, listen for `x-cli-<name>`**: `driftlet.exe send-event my-skin refresh '{"n":3}'` is equivalent to running `document.dispatchEvent(new CustomEvent('x-cli-refresh', {detail: {n:3}}))` in the page — `detail` is the JSON you passed (anything that is not valid JSON arrives as `detail.text`). The host dispatches **that one event and nothing else**: it does not run code for you and does not hand the caller the permissions this skin declared. What the skin does with the event is yours to decide, and a `skin_log` reply is readable through `driftlet.exe logs`. Event names are limited to letters, digits, `-_.` and 64 characters; the `x-cli-` prefix keeps them out of the host's `desk-*` namespace.
 - **After editing `skin.json` in the skin folder you still reinstall**: `install` takes the content from the `.dskin` package. Editing files inside the installed directory directly means bypassing the install path — fine while debugging, but before releasing run `driftlet.exe pack` once to verify.
 
 The full permission model and undo semantics are in the "The CLI Control Plane (Named Pipe)" section of the critical-mechanisms doc.
