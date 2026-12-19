@@ -489,6 +489,7 @@ fn control(op: &str, rest: &[String]) -> i32 {
         "token": token,
         "op": op,
         "args": args.iter().map(|s| serde_json::Value::String(s.clone())).collect::<Vec<_>>(),
+        "cwd": std::env::current_dir().ok().map(|p| p.display().to_string()),
     });
 
     let pipe = crate::cli_proto::pipe_name();

@@ -416,7 +416,7 @@ pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
             "command-line control is off: enable 'Allow command-line control of this Driftlet' in the manager under Settings -> Advanced",
         );
     }
-    dispatch(app, op, req.args)
+    dispatch(app, op, req.args, req.cwd.as_deref())
 }
 
 /// 写操作总开关。设置项在笔 ② 落地，这里先按"默认关"读配置。
@@ -427,7 +427,7 @@ fn control_enabled(app: &AppHandle) -> bool {
     cfg.cli_control_enabled
 }
 
-fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
+fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value, cwd: Option<&str>) -> Response {
     match op {
         Op::Status => status(app, args),
         Op::List => list(app, args),
@@ -438,7 +438,7 @@ fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
         Op::SendEvent => send_event(app, args),
         Op::Logs => logs(app, args),
         Op::Install => install(app, args),
-        Op::Remove => remove(app, args),
+        Op::Remove => remove(app, args, cwd),
         Op::ApplyLayout => apply_layout(app, args),
         Op::Layouts => layouts(app, args),
         Op::BackupExport => backup_export(app, args),
@@ -735,7 +735,34 @@ fn install(app: &AppHandle, args: serde_json::Value) -> Response {
 
 /// `remove <皮肤 id>`：删除皮肤目录。明确不提供撤销——皮肤是用户的文件，
 /// 装回来得有原包，命令行没有义务留那份内容。
-fn remove(app: &AppHandle, args: serde_json::Value) -> Response {
+/// 调用方的当前目录是否就在要删的文件夹里（或其内）。Windows 路径不分大小写，
+/// 且必须按**路径分量**比，不能用前缀字符串——`D:\skins\foo2` 不该被判成
+/// `D:\skins\foo` 之内。纯函数便于单测。
+fn caller_holds_folder(cwd: Option<&str>, folder: &std::path::Path) -> bool {
+    let Some(cwd) = cwd else {
+        return false;
+    };
+    let cwd = std::path::Path::new(cwd);
+    let mut a = folder.components().peekable();
+    let mut b = cwd.components().peekable();
+    while let (Some(x), Some(y)) = (a.next(), b.next()) {
+        if a.peek().is_none() {
+            // 目标目录已比完 = folder 是 cwd 的祖先或同名
+            return x.as_os_str().eq_ignore_ascii_case(y.as_os_str());
+        }
+        if x.as_os_str().to_string_lossy() == "." {
+            continue;
+        }
+        if !x.as_os_str().eq_ignore_ascii_case(y.as_os_str()) {
+            return false;
+        }
+    }
+    false
+}
+
+/// `remove <皮肤 id> [--defer]`。
+fn remove(app: &AppHandle, args: serde_json::Value, cwd: Option<&str>) -> Response {
+    use tauri::Manager;
     let Some(sid) = args
         .as_array()
         .and_then(|a| a.first())
@@ -749,14 +776,30 @@ fn remove(app: &AppHandle, args: serde_json::Value) -> Response {
     ));
     match res {
         Ok(()) => ok_action(app, Op::Remove, sid, None, serde_json::Value::Null),
-        Err(e) => Response::err(code::EXEC_FAILED, e),
+        Err(e) => {
+            // 「关掉把当前目录落在里面的窗口」这句提示对人是够的，对 agent 不够：
+            // 占用者往往就是发起方自己的 shell（实测会话 CWD = 皮肤目录）。服务端
+            // 看不到调用方的 CWD，所以客户端随请求带上，这里比对后点名。
+            let state = app.state::<crate::AppState>();
+            let held = crate::skin::loader::scan_skins_directory(&state.skins_dir)
+                .into_iter()
+                .find(|sk| sk.id == sid)
+                .map(|sk| caller_holds_folder(cwd, &sk.directory))
+                .unwrap_or(false);
+            let mut msg = e;
+            if held {
+                msg.push_str(&format!(
+                    " — your own current directory is inside that folder ({}); \
+                     change out of it and retry, or use: {}",
+                    cwd.unwrap_or_default(),
+                    code::DEFER_HINT
+                ));
+            }
+            Response::err(code::EXEC_FAILED, msg)
+        }
     }
 }
 
-/// `apply-layout <布局 id>`：套用命名布局。套用**之前**先现场捕获当前布置，
-/// 撤销就是把那份快照再应用一次（快照不落进 cfg.layouts，不污染用户的方案列表）。
-/// `layouts`：列出布局方案。补这条的理由见 `cli_proto::Op::Layouts`——id 形如
-/// `l-<毫秒时间戳>`，人手打不出来，命令行此前没有任何途径读到它，套布局只能先翻
 /// 事件名的字符集与加前缀规则（宿主命名空间 `desk-*` 因此撞不上）。纯函数便于单测。
 fn cli_event_name(raw: &str) -> Result<String, String> {
     let name = raw.trim();
@@ -835,6 +878,8 @@ fn send_event(app: &AppHandle, args: serde_json::Value) -> Response {
 }
 
 /// config.json。
+/// `layouts`：列出布局方案。补这条的理由见 `cli_proto::Op::Layouts`——id 形如
+/// `l-<毫秒时间戳>`，人手打不出来，命令行此前没有任何途径读到它。
 fn layouts(app: &AppHandle, _args: serde_json::Value) -> Response {
     use tauri::Manager;
     let state = app.state::<crate::AppState>();
@@ -884,6 +929,9 @@ fn resolve_layout<'a>(
     }
 }
 
+/// `apply-layout <布局 id 或名字>`：套用命名布局。套用**之前**先现场捕获当前布置，
+/// 撤销就是把那份快照再应用一次（快照不落进 cfg.layouts，不污染用户的方案列表）。
+/// id 与名字都收，判据见 `resolve_layout`。
 fn apply_layout(app: &AppHandle, args: serde_json::Value) -> Response {
     use tauri::Manager;
     let Some(want) = args
@@ -1535,6 +1583,24 @@ mod tests {
             ..info
         };
         assert!(window_patch_of(&unset, &["x".into(), "y".into()]).is_empty());
+    }
+
+    /// 「调用方自己是不是占用者」必须按**路径分量**判：前缀字符串会把
+    /// `D:/skins/foo2` 误判成 `D:/skins/foo` 之内，那会把人往错的方向赶。
+    /// Windows 上分量比较不分大小写（NTFS 语义）。
+    #[test]
+    fn holder_check_compares_path_components() {
+        use std::path::Path;
+        let folder = Path::new("D:/skins/foo");
+        assert!(caller_holds_folder(Some("D:/skins/foo"), folder));
+        assert!(caller_holds_folder(Some("D:/skins/foo/sub"), folder));
+        assert!(caller_holds_folder(Some("D:/SKINS/FOO"), folder));
+        // 同前缀不同目录不是持有者
+        assert!(!caller_holds_folder(Some("D:/skins/foo2"), folder));
+        assert!(!caller_holds_folder(Some("C:/work"), folder));
+        assert!(!caller_holds_folder(None, folder));
+        // 更短的 cwd 也不该命中
+        assert!(!caller_holds_folder(Some("D:/skins"), folder));
     }
 
     /// `logs` 的过滤器只看形态、不看位置：数字=轮询水位、级别词=级别、其余=来源。

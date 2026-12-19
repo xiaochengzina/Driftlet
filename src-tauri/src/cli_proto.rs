@@ -198,6 +198,9 @@ pub mod code {
     /// 是同用户进程也能走完的**防误操作**步骤。
     pub const CONFIRM_REQUIRED: &str = "confirm_required";
     pub const EXEC_FAILED: &str = "exec_failed";
+    /// 移除被占用挡下时附带这句：延迟删除是把「必须现在腾开目录」换成
+    /// 「下次启动补删」，调用方不必再去探谁持有句柄。
+    pub const DEFER_HINT: &str = "driftlet.exe remove <skin id> --defer";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -207,6 +210,11 @@ pub struct Request {
     pub op: String,
     #[serde(default)]
     pub args: serde_json::Value,
+    /// 调用方自己的当前目录。服务端进程的 CWD 与用户 shell 的不是同一个，
+    /// 「谁占着这个皮肤文件夹」只能问发起方（1.3.0 实测：agent 会话的工作目录
+    /// 就在皮肤目录里，于是报错让调用方去关别人的窗口）。
+    #[serde(default)]
+    pub cwd: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
