@@ -111,7 +111,7 @@ impl Op {
             ),
             Op::List => (
                 "[skin id]",
-                "no argument = skin list (id / name / version / loaded); with an id = that skin's setting schema and effective values",
+                "no argument = skin list (id / name / version / loaded); with an id = every setting's current value, whether it is overridden, and its range or choices",
             ),
             Op::Load => ("<skin id>", "put a skin on the desktop"),
             Op::Unload => ("<skin id>", "take a skin off the desktop"),

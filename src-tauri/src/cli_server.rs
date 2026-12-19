@@ -415,6 +415,59 @@ fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
     }
 }
 
+/// `list <skin-id>` 的 schema 视图：**当前值与来源并进每一项**，不再并列一个
+/// `values` 对象。1.3.0 实机教训——并列形状下，按 schema 数组逐项找 `.value`
+/// 的调用方（人和 agent 都一样）会把 `default` 读成用户当前值，维护者本人
+/// 据此误判过一次「设置没生效」。`source` 再补一刀：即便值与默认相同，
+/// 也看得出它是覆盖来的还是清单里就写的。
+///
+/// password 类的值不外传：`list` 是只读 op、不受控制面开关限制，把它放进随时
+/// 可读的端点等于多一条明文出口（磁盘上同用户本可读，但没必要替主动查询再聚合
+/// 一次）。
+pub(crate) fn settings_view(
+    manifest: &crate::skin::types::SkinManifest,
+    overrides: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    use crate::skin::loader::setting_value_matches;
+    use crate::skin::types::SkinSettingKind;
+    let effective = crate::skin::loader::effective_settings(manifest, Some(overrides));
+    manifest
+        .settings
+        .iter()
+        .map(|d| {
+            let source = match overrides.get(&d.key) {
+                Some(v) if setting_value_matches(d.kind, v) => "override",
+                _ => "default",
+            };
+            let value = match d.kind {
+                SkinSettingKind::Password => serde_json::Value::String("••••••".into()),
+                _ => effective
+                    .get(&d.key)
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null),
+            };
+            // 清单里写的默认值同罪：password 项连 default 一起掩，否则值掩了、
+            // 作者填的明文默认还在同一行上原样出口
+            let default = match d.kind {
+                SkinSettingKind::Password if d.default.is_some() => {
+                    serde_json::Value::String("••••••".into())
+                }
+                _ => d.default.clone().unwrap_or(serde_json::Value::Null),
+            };
+            serde_json::json!({
+                "key": d.key,
+                "type": d.kind,
+                "value": value,
+                "source": source,
+                "default": default,
+                "min": d.min,
+                "max": d.max,
+                "options": d.options.iter().map(|o| o.value.clone()).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
 /// `list [skin-id]`：不带参数 = 皮肤清单（id / 名称 / 版本 / 是否已加载）；
 /// 带 id = 该皮肤的设置项 schema 与有效值。agent 调 `set-setting` 前要靠
 /// 后者发现 key、类型与取值范围，否则只能靠猜。
@@ -434,38 +487,10 @@ fn list(app: &AppHandle, args: serde_json::Value) -> Response {
             return Response::err(code::BAD_REQUEST, format!("no skin '{}'", sid));
         };
         let overrides = crate::skin::settings::load_skin_settings(&skin.directory);
-        let mut effective =
-            crate::skin::loader::effective_settings(&skin.manifest, Some(&overrides));
-        // password 类设置的值不外传：list 是只读 op、不受控制面开关限制，
-        // 把它放进随时可读的端点等于多一条明文出口（磁盘上同用户本可读，
-        // 但没必要替主动查询再聚合一次）
-        for d in &skin.manifest.settings {
-            if matches!(d.kind, crate::skin::types::SkinSettingKind::Password)
-                && effective.contains_key(&d.key)
-            {
-                effective.insert(d.key.clone(), serde_json::Value::String("••••••".into()));
-            }
-        }
-        let schema: Vec<serde_json::Value> = skin
-            .manifest
-            .settings
-            .iter()
-            .map(|d| {
-                serde_json::json!({
-                    "key": d.key,
-                    "type": d.kind,
-                    "default": d.default,
-                    "min": d.min,
-                    "max": d.max,
-                    "options": d.options.iter().map(|o| o.value.clone()).collect::<Vec<_>>(),
-                })
-            })
-            .collect();
         return Response::ok(serde_json::json!({
             "id": skin.id,
             "loaded": loaded.contains(&skin.id),
-            "settings": schema,
-            "values": effective,
+            "settings": settings_view(&skin.manifest, &overrides),
         }));
     }
 
@@ -1012,6 +1037,50 @@ mod tests {
         assert_eq!(first_u64(&json!(["x"])), None);
         assert_eq!(first_u64(&json!(["-1"])), None);
         assert_eq!(first_u64(&serde_json::Value::Null), None);
+    }
+
+    /// `list <皮肤 id>` 的形状：**当前值与来源必须在每一项自己身上**。
+    /// 值并列成第二个对象时，按 schema 逐项找 `.value` 的调用方会读到默认值
+    /// 当成用户当前值（1.3.0 实机误判过一次「预设没生效」）。
+    #[test]
+    fn settings_view_carries_value_and_source_per_row() {
+        use serde_json::json;
+        let manifest: crate::skin::types::SkinManifest = serde_json::from_str(
+            r##"{
+                "name": "T",
+                "settings": [
+                    { "key": "accent", "type": "palette", "default": "#ff3333" },
+                    { "key": "count", "type": "stepper", "default": 3, "min": 1, "max": 10 },
+                    { "key": "token", "type": "password", "default": "s3cr3t" },
+                    { "key": "broken", "type": "number", "default": 5 }
+                ]
+            }"##,
+        )
+        .unwrap();
+        let mut overrides = serde_json::Map::new();
+        overrides.insert("accent".into(), json!("#00ff00"));
+        // 类型不合的覆盖值会被 effective_settings 丢弃 → source 也得如实是 default，
+        // 否则「有覆盖项」被读成「覆盖生效了」
+        overrides.insert("broken".into(), json!("not a number"));
+        let view = settings_view(&manifest, &overrides);
+        let row = |k: &str| {
+            view.iter()
+                .find(|r| r["key"] == json!(k))
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        };
+        assert_eq!(row("accent")["value"], json!("#00ff00"));
+        assert_eq!(row("accent")["source"], json!("override"));
+        assert_eq!(row("count")["value"], json!(3));
+        assert_eq!(row("count")["source"], json!("default"));
+        assert_eq!(row("count")["min"], json!(1.0));
+        assert_eq!(row("broken")["value"], json!(5));
+        assert_eq!(row("broken")["source"], json!("default"));
+        // password：值与清单默认一起掩，schema 信息照常给
+        assert_eq!(row("token")["value"], json!("••••••"));
+        assert_eq!(row("token")["default"], json!("••••••"));
+        // 不再有并列的 values 对象（形状单点，调用方没有第二种读法可猜错）
+        assert!(view.iter().all(|r| r.get("value").is_some()));
     }
 
     /// 设置值原文的候选解释顺序。

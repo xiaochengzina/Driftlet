@@ -371,7 +371,7 @@ fn type_fallback(def: &crate::skin::types::SkinSettingDef) -> serde_json::Value 
 /// Persisted values are only honored when their JSON type matches the
 /// declared setting kind — guards against stale values after the skin author
 /// changes a setting's type.
-fn setting_value_matches(kind: SkinSettingKind, v: &serde_json::Value) -> bool {
+pub(crate) fn setting_value_matches(kind: SkinSettingKind, v: &serde_json::Value) -> bool {
     match kind {
         SkinSettingKind::Boolean => v.is_boolean(),
         SkinSettingKind::Number | SkinSettingKind::Slider | SkinSettingKind::Stepper => {

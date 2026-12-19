@@ -1254,7 +1254,7 @@ During skin development, repeating "package → click Load → click Unload" wea
 ```
 driftlet.exe --help                 :: every command and argument
 driftlet.exe list                   :: skin list (id / whether loaded)
-driftlet.exe list my-skin           :: that skin's setting keys, types, defaults and effective values
+driftlet.exe list my-skin           :: each setting's current value, its source (override/default), type and range
 driftlet.exe set-setting my-skin theme sora
 driftlet.exe load my-skin
 driftlet.exe unload my-skin

@@ -554,7 +554,7 @@ fn control(op: &str, rest: &[String]) -> i32 {
     if json_out {
         emit(&resp.to_string());
     } else if ok {
-        emit(&pretty(&resp["data"]));
+        emit(&pretty_data(&resp["data"]));
     } else {
         let c = resp["error"]["code"].as_str().unwrap_or("error");
         let m = resp["error"]["message"].as_str().unwrap_or("");
@@ -566,6 +566,153 @@ fn control(op: &str, rest: &[String]) -> i32 {
         }
     }
     if ok { 0 } else { 1 }
+}
+
+/// 人读模式下 `data` 的排版。`list` 的两种形状有专门的表：把对象数组压成一行
+/// JSON 正是维护者读不出「当前值」的直接原因（见 `cli_server::settings_view`）。
+fn pretty_data(data: &serde_json::Value) -> String {
+    if data["settings"].is_array() {
+        return pretty_skin(data);
+    }
+    if data["skins"].is_array() {
+        return pretty_skins(data);
+    }
+    pretty(data)
+}
+
+/// 单元格里的值：字符串裸写，缺失写成 `-`，整数值的浮点写成整数。
+/// 后端把步进器一类数值统一存成 f64（`validate_custom_setting`），原样打出来
+/// 就是 `10.0`——人和 agent 都会怀疑「写进去了吗」，显示层折回整数。
+fn cell(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Null => "-".to_string(),
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Number(n) => match n.as_f64() {
+            Some(f) if n.is_f64() && f.fract() == 0.0 && f.abs() < 9e15 => format!("{}", f as i64),
+            _ => n.to_string(),
+        },
+        other => other.to_string(),
+    }
+}
+
+/// 等宽表：按**显示宽度**补位（`{:width$}` 按字符数算，中文皮肤名会参差）。
+fn table(rows: &[Vec<String>]) -> String {
+    if rows.is_empty() {
+        return String::from("  (none)");
+    }
+    let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let mut w = vec![0usize; cols];
+    for r in rows {
+        for (i, c) in r.iter().enumerate() {
+            w[i] = w[i].max(display_width(c));
+        }
+    }
+    rows.iter()
+        .map(|r| {
+            let mut line = String::from("  ");
+            for (i, c) in r.iter().enumerate() {
+                if i + 1 < r.len() {
+                    line.push_str(c);
+                    line.push_str(&" ".repeat(w[i] - display_width(c) + 2));
+                } else {
+                    line.push_str(c);
+                }
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `list <skin id>`：一行一个设置项，当前值与来源就在自己那行。
+fn pretty_skin(data: &serde_json::Value) -> String {
+    let mut head = format!(
+        "{} ({})",
+        cell(&data["id"]),
+        if data["loaded"].as_bool() == Some(true) {
+            "loaded"
+        } else {
+            "not loaded"
+        }
+    );
+    let rows: Vec<Vec<String>> = data["settings"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|s| {
+                    let mut extra = Vec::new();
+                    if !matches!(s["min"], serde_json::Value::Null)
+                        || !matches!(s["max"], serde_json::Value::Null)
+                    {
+                        extra.push(format!("range {}..{}", cell(&s["min"]), cell(&s["max"])));
+                    }
+                    if let Some(opts) = s["options"].as_array().filter(|o| !o.is_empty()) {
+                        extra.push(format!(
+                            "options {}",
+                            opts.iter().map(cell).collect::<Vec<_>>().join("|")
+                        ));
+                    }
+                    vec![
+                        cell(&s["key"]),
+                        cell(&s["type"]),
+                        cell(&s["value"]),
+                        cell(&s["source"]),
+                        extra.join(", "),
+                    ]
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if rows.is_empty() {
+        head.push_str("\n  (this skin declares no settings)");
+    } else {
+        let mut all = vec![vec![
+            String::from("KEY"),
+            String::from("TYPE"),
+            String::from("VALUE"),
+            String::from("SOURCE"),
+            String::new(),
+        ]];
+        all.extend(rows);
+        head.push_str(&format!("\n{}", table(&all)));
+    }
+    head
+}
+
+/// `list`：一行一个皮肤。
+fn pretty_skins(data: &serde_json::Value) -> String {
+    let mut rows: Vec<Vec<String>> = data["skins"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|s| {
+                    vec![
+                        cell(&s["id"]),
+                        if s["loaded"].as_bool() == Some(true) {
+                            "loaded".to_string()
+                        } else {
+                            String::new()
+                        },
+                        cell(&s["version"]),
+                        cell(&s["name"]),
+                    ]
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let count = rows.len();
+    rows.insert(
+        0,
+        vec![
+            String::from("ID"),
+            String::from("STATE"),
+            String::from("VERSION"),
+            String::from("NAME"),
+        ],
+    );
+    format!("{} skin(s)\n{}", count, table(&rows))
 }
 
 /// `confirm_required` 的人读排版：逐皮肤列敏感权限声明，与安装/导入向导同一口径。
@@ -636,7 +783,8 @@ fn pretty(v: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        absolutize_first_arg, classify_std_out, display_width, needs_attach, top_level_help,
+        absolutize_first_arg, classify_std_out, display_width, needs_attach, pretty_data,
+        top_level_help,
     };
 
     /// 路径参数按客户端 CWD 展开：服务端进程的 CWD 不是用户 shell 的。
@@ -672,6 +820,78 @@ mod tests {
         for op in crate::cli_proto::Op::ALL {
             assert!(help.contains(op.name()), "--help 漏了 op: {}", op.name());
         }
+    }
+
+    /// `list` 的人读排版：当前值与来源就在自己那一行，不再是一坨行 JSON。
+    /// 这条是 1.3.0 实机误判的直接出口（维护者按 schema 逐项找值，读到的是默认值）。
+    #[test]
+    fn list_rows_show_value_and_source_in_place() {
+        let data = serde_json::json!({
+            "id": "demo",
+            "loaded": true,
+            "settings": [
+                {"key":"accent","type":"palette","value":"#00ff00","source":"override",
+                 "default":"#ff3333","min":null,"max":null,"options":[]},
+                {"key":"count","type":"stepper","value":10.0,"source":"default",
+                 "default":3,"min":1.0,"max":60.0,"options":[]},
+                {"key":"idx","type":"select","value":"sh000001","source":"default",
+                 "default":"sh000001","min":null,"max":null,"options":["sh000001","sz399001"]}
+            ]
+        });
+        let out = pretty_data(&data);
+        assert!(out.contains("demo (loaded)"), "{out}");
+        let line = out.lines().find(|l| l.starts_with("  accent")).unwrap();
+        assert!(
+            line.contains("#00ff00") && line.contains("override"),
+            "{line}"
+        );
+        assert!(
+            !line.contains("#ff3333"),
+            "覆盖项那一行不该同时出现清单默认值: {line}"
+        );
+        // 浮点整数折成整数，range 与 value 都不出 `.0`
+        let n = out.lines().find(|l| l.starts_with("  count")).unwrap();
+        assert!(n.contains("range 1..60") && n.contains(" 10 "), "{n}");
+        assert!(!out.contains("10.0") && !out.contains("1.0.."), "{out}");
+        // 取值范围给全，作者不必再翻 skin.json
+        let s = out.lines().find(|l| l.starts_with("  idx")).unwrap();
+        assert!(s.contains("options sh000001|sz399001"), "{s}");
+        // 无设置项时说明原因，不静默留白
+        let empty = serde_json::json!({"id":"x","loaded":false,"settings":[]});
+        assert!(
+            pretty_data(&empty).contains("no settings"),
+            "{}",
+            pretty_data(&empty)
+        );
+    }
+
+    /// 皮肤清单表：空列也要占位，且补位按显示宽度（中文皮肤名不能把后一列挤歪）。
+    #[test]
+    fn skin_rows_align_by_display_width() {
+        let data = serde_json::json!({
+            "skins": [
+                {"id":"a","name":"中文皮肤名","version":"1.0","loaded":true},
+                {"id":"bbb","name":"x","version":"2.0","loaded":false}
+            ]
+        });
+        let out = pretty_data(&data);
+        assert!(out.starts_with("2 skin(s)"), "{out}");
+        let rows: Vec<&str> = out
+            .lines()
+            .filter(|l| l.starts_with("  "))
+            .skip(1)
+            .collect();
+        assert_eq!(rows.len(), 2, "{out}");
+        let col_of = |line: &str, needle: &str| -> usize {
+            let idx = line.find(needle).unwrap_or(0);
+            display_width(&line[..idx])
+        };
+        assert_eq!(
+            col_of(rows[0], "1.0"),
+            col_of(rows[1], "2.0"),
+            "版本号列没对齐: {out}"
+        );
+        assert_eq!(col_of(rows[0], "中文皮肤名"), col_of(rows[1], "x"));
     }
 
     /// 控制台接管的判据（1.3.0 实机 bug 的根）：**拿不到标准句柄不算重定向**。
