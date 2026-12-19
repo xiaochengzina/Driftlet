@@ -4,7 +4,8 @@ import { $$, $, $select, elOf, selectOf, escAttr } from './dom';
  * 打开成功后设置页自动关闭）
  *
  * 数据约定（与后端 app_log.rs 对应）：
- *   - 后端环形缓冲常驻内存（上限 1000），本窗口不存在时后端不 emit；
+ *   - 后端环形缓冲常驻内存（上限 5000），本窗口不存在时后端不 emit；
+ *     窗口侧只取最近 1000 行（app_log::WINDOW_ROWS），DOM 容量刻意不跟后端一起涨；
  *   - 打开时「先 listen 再拉快照」：listen 期间到达的条目先入缓冲，
  *     快照返回后按 seq 去重合并排序，此后进入纯增量追加模式；
  *   - 关窗即销毁，前端内存随之释放。
@@ -20,7 +21,8 @@ import { initI18n, t } from './i18n';
 import type { MessageKey } from './i18n';
 import { applyTheme } from './settings';
 
-// 与后端 app_log::MAX_ENTRIES 保持一致
+// 前端 DOM 容量：与后端 app_log::WINDOW_ROWS 一致（**不是** MAX_ENTRIES=5000，
+// 后端留更多是给命令行/agent 的余量，窗口画 5000 行会把首屏渲染拖下去）
 const MAX_ENTRIES = 1000;
 // 滚动条距底小于该值时，新条目到达才跟随滚动（用户上翻时不拽动）
 const STICKY_BOTTOM_PX = 30;

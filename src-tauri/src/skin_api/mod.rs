@@ -1139,7 +1139,7 @@ pub async fn skin_log(
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let skin = caller_skin(&state, &window)?;
-    // 日志洪峰闸（skin_rate_ok 头注有形态依据）：每皮肤 30/s——环缓 1000
+    // 日志洪峰闸（skin_rate_ok 头注有形态依据）：每皮肤 30/s——环缓 5000
     // 条被瞬间冲空会掩盖真实日志（排障失明）
     if !skin_rate_ok("log", &skin.id, 30) {
         return Err("log rate limit exceeded (30 per second per skin)".into());

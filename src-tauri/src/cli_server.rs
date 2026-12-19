@@ -1339,7 +1339,7 @@ fn set_window(app: &AppHandle, args: serde_json::Value) -> Response {
 /// agent 永远无法自证「没报错」——以前只能挂 CDP 取证（1.3.0 实测缺口）。
 /// 档位是 Write（见 cli_proto::Op::Logs.tier 的理由）。
 const LOGS_DEFAULT_ROWS: usize = 50;
-const LOGS_MAX_ROWS: usize = 500;
+const LOGS_MAX_ROWS: usize = 2000;
 
 /// 读缓冲并分页（判据见上方的 `logs` 说明块）。
 /// 从 `logs` 的位置参数里分出过滤器（顺序随意，只看形态）：纯数字 = 增量轮询的

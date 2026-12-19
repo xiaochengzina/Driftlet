@@ -18,8 +18,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// 环形缓冲上限：满后每进一条淘汰最旧一条（先进先出式淘汰，保留最新）。
-pub const MAX_ENTRIES: usize = 1000;
+/// 环形缓冲上限：满后每进一条淘汰一条（淘汰策略见 `push`，不是单纯 FIFO）。
+///
+/// 为什么是 5000 而不是 1000（1.3.0 定案）：洪峰闸允许每张皮肤 `skin_log`
+/// 30 条/秒、console 最坏 ~600 条/秒，1000 条环被一张话痨皮肤两秒冲空——
+/// 命令行/agent 想回头查一件事时流水已经没了。5000 条按平均 60 字符算约
+/// 1–2MB（每条截 1000 字符，最坏 ≈10MB），换来的是可查窗口从秒级到分钟级。
+/// **前端日志窗口不跟着涨**：`get_app_log` 只回最近 [`WINDOW_ROWS`] 条，
+/// DOM 行数与开窗首屏渲染成本保持不变（涨 DOM 没实测过，不换这个风险）。
+pub const MAX_ENTRIES: usize = 5000;
+
+/// 日志窗口一次取回的行数上限（DOM 侧容量，与后端环解耦）。
+pub const WINDOW_ROWS: usize = 1000;
 /// 单条消息字符上限：截断防爆量（皮肤可能发来整段 JSON/堆栈）。
 pub const MAX_MESSAGE_CHARS: usize = 1000;
 
@@ -141,6 +151,17 @@ pub fn push(level: LogLevel, source: impl Into<String>, message: impl Into<Strin
 static PENDING: std::sync::LazyLock<Mutex<(Vec<LogEntry>, bool)>> =
     std::sync::LazyLock::new(|| Mutex::new((Vec::new(), false)));
 
+/// 给日志窗口的快照：最近 [`WINDOW_ROWS`] 条（后端环保留得更多，是命令行
+/// 与 agent 的余量，不该变成前端 DOM 的负担）。
+pub fn window_entries() -> Vec<LogEntry> {
+    let mut all = entries();
+    if all.len() > WINDOW_ROWS {
+        all.split_off(all.len() - WINDOW_ROWS)
+    } else {
+        all
+    }
+}
+
 pub fn entries() -> Vec<LogEntry> {
     BUF.lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -204,6 +225,26 @@ pub fn init_logger() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 前端快照与后端环解耦：环里留 5000，窗口只拿最近 1000，且拿到的是最新的。
+    #[test]
+    fn window_entries_is_newer_subset_of_the_ring() {
+        clear();
+        for i in 0..(MAX_ENTRIES + 40) {
+            push(LogLevel::Info, "backend", format!("m-{}", i));
+        }
+        assert_eq!(entries().len(), MAX_ENTRIES);
+        let w = window_entries();
+        assert_eq!(w.len(), WINDOW_ROWS);
+        assert_eq!(w.last().unwrap().message, format!("m-{}", MAX_ENTRIES + 39));
+        assert_eq!(
+            w.first().unwrap().message,
+            entries()[MAX_ENTRIES - WINDOW_ROWS].message
+        );
+        // seq 仍然是单调的（前端按 seq 去重合并依赖这一点）
+        assert!(w.windows(2).all(|p| p[0].seq < p[1].seq));
+        clear();
+    }
 
     #[test]
     fn ring_buffer_evicts_oldest_and_truncates() {

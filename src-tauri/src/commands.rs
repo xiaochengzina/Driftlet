@@ -4509,7 +4509,7 @@ pub(crate) fn open_log_window_impl(app: &AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn get_app_log(window: tauri::WebviewWindow) -> Result<Vec<crate::app_log::LogEntry>, String> {
     require_log_window(&window)?;
-    Ok(crate::app_log::entries())
+    Ok(crate::app_log::window_entries())
 }
 
 /// 清空后端环形缓冲（前端按返回的 seq 水位保留更晚的条目——水位及以
