@@ -577,6 +577,9 @@ fn pretty_data(data: &serde_json::Value) -> String {
     if data["skins"].is_array() {
         return pretty_skins(data);
     }
+    if data["layouts"].is_array() {
+        return pretty_layouts(data);
+    }
     if data["entries"].is_array() {
         return pretty_logs(data);
     }
@@ -681,6 +684,37 @@ fn pretty_skin(data: &serde_json::Value) -> String {
         head.push_str(&format!("\n{}", table(&all)));
     }
     head
+}
+
+/// `layouts`：一行一个布局方案，id 与名字都给（两个都能喂给 apply-layout）。
+fn pretty_layouts(data: &serde_json::Value) -> String {
+    let mut rows: Vec<Vec<String>> = data["layouts"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|l| vec![cell(&l["id"]), cell(&l["skins"]), cell(&l["name"])])
+                .collect()
+        })
+        .unwrap_or_default();
+    let count = rows.len();
+    if count == 0 {
+        return String::from("no layout presets saved yet");
+    }
+    rows.insert(
+        0,
+        vec![
+            String::from("ID"),
+            String::from("SKINS"),
+            String::from("NAME"),
+        ],
+    );
+    format!(
+        "{} preset(s)
+{}",
+        count,
+        table(&rows)
+    )
 }
 
 /// `logs`：一行一条。时间只给**距今多久**——环形缓冲按进程存活期算，绝对时刻

@@ -1255,10 +1255,12 @@ During skin development, repeating "package → click Load → click Unload" wea
 driftlet.exe --help                 :: every command and argument
 driftlet.exe list                   :: skin list (id / whether loaded)
 driftlet.exe list my-skin           :: each setting's current value, its source (override/default), type and range
+driftlet.exe layouts                    :: layout presets (id / skin count / name)
 driftlet.exe window my-skin             :: window config (position / size / zoom / opacity / placement / lock / click-through)
 driftlet.exe set-window my-skin x=200 opacity=0.8 always_on_top=true
 driftlet.exe logs                       :: host warnings plus skin console errors, one per line
 driftlet.exe set-setting my-skin theme sora
+driftlet.exe apply-layout work          :: apply a layout preset by name or id
 driftlet.exe load my-skin
 driftlet.exe unload my-skin
 driftlet.exe install D:\out\my-skin-1.0.0.dskin

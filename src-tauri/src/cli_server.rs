@@ -417,6 +417,7 @@ fn dispatch(app: &AppHandle, op: Op, args: serde_json::Value) -> Response {
         Op::Install => install(app, args),
         Op::Remove => remove(app, args),
         Op::ApplyLayout => apply_layout(app, args),
+        Op::Layouts => layouts(app, args),
         Op::BackupExport => backup_export(app, args),
         Op::BackupImport => backup_import(app, args),
         Op::Confirm => confirm(app, args),
@@ -731,43 +732,90 @@ fn remove(app: &AppHandle, args: serde_json::Value) -> Response {
 
 /// `apply-layout <布局 id>`：套用命名布局。套用**之前**先现场捕获当前布置，
 /// 撤销就是把那份快照再应用一次（快照不落进 cfg.layouts，不污染用户的方案列表）。
+/// `layouts`：列出布局方案。补这条的理由见 `cli_proto::Op::Layouts`——id 形如
+/// `l-<毫秒时间戳>`，人手打不出来，命令行此前没有任何途径读到它，套布局只能先翻
+/// config.json。
+fn layouts(app: &AppHandle, _args: serde_json::Value) -> Response {
+    use tauri::Manager;
+    let state = app.state::<crate::AppState>();
+    let items: Vec<serde_json::Value> = state
+        .config
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .layouts
+        .iter()
+        .map(|l| {
+            serde_json::json!({
+                "id": l.id,
+                "name": l.name,
+                "skins": l.skins.len(),
+            })
+        })
+        .collect();
+    Response::ok(serde_json::json!({ "layouts": items }))
+}
+
+/// 把用户给的 id 或名字折成一个布局。**id 先精确命中**，其次按名字精确命中；同名
+/// 多条一律拒绝并列出各条 id，不猜——猜错是把整套桌面摆到别处去，不是「稍微偏一点」。
+/// 纯函数，三档判据由单测钉住。
+fn resolve_layout<'a>(
+    list: &'a [crate::skin::types::LayoutPreset],
+    want: &str,
+) -> Result<&'a crate::skin::types::LayoutPreset, String> {
+    if let Some(hit) = list.iter().find(|l| l.id == want) {
+        return Ok(hit);
+    }
+    let by_name: Vec<&crate::skin::types::LayoutPreset> =
+        list.iter().filter(|l| l.name == want).collect();
+    match by_name.len() {
+        1 => Ok(by_name[0]),
+        0 if list.is_empty() => Err("no layout preset saved yet".to_string()),
+        0 => Err(format!(
+            "no layout preset matches '{want}' (run `driftlet.exe layouts` to list them)"
+        )),
+        n => Err(format!(
+            "{n} presets share the name '{want}' - name is ambiguous, pass one of the ids: {}",
+            by_name
+                .iter()
+                .map(|l| l.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
 fn apply_layout(app: &AppHandle, args: serde_json::Value) -> Response {
     use tauri::Manager;
-    let Some(lid) = args
+    let Some(want) = args
         .as_array()
         .and_then(|a| a.first())
         .and_then(|v| v.as_str())
     else {
-        return Response::err(code::BAD_REQUEST, "apply-layout needs a layout preset id");
+        return Response::err(
+            code::BAD_REQUEST,
+            "apply-layout needs a layout preset id or name (run `driftlet.exe layouts`)",
+        );
     };
-    let snapshot = {
-        let state = app.state::<crate::AppState>();
-        let exists = state
-            .config
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .layouts
-            .iter()
-            .any(|l| l.id == lid);
-        if !exists {
-            return Response::err(
-                code::BAD_REQUEST,
-                format!("layout preset \"{}\" does not exist", lid),
-            );
+    let state = app.state::<crate::AppState>();
+    // id 与名字都收：交给命令层的仍是解析出的 id（它的契约是 id，管理器面板走的
+    // 是同一条 apply_layout_impl）
+    let lid = {
+        let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
+        match resolve_layout(&cfg.layouts, want) {
+            Ok(p) => p.id.clone(),
+            Err(e) => return Response::err(code::BAD_REQUEST, e),
         }
-        crate::commands::snapshot_current_layout(&state)
     };
-    let res = tauri::async_runtime::block_on(crate::commands::apply_layout_impl(
-        app,
-        lid.to_string().as_str(),
-    ));
+    // 撤销项必须在套用**之前**捕获现场，否则改完就读不到改前布置了
+    let snapshot = crate::commands::snapshot_current_layout(&state);
+    let res = tauri::async_runtime::block_on(crate::commands::apply_layout_impl(app, lid.as_str()));
     match res {
         Ok(outcome) => {
             let undo_id = Some(push_undo(Inverse::ApplyLayout(snapshot)));
             ok_action(
                 app,
                 Op::ApplyLayout,
-                lid,
+                &lid,
                 undo_id,
                 serde_json::json!({
                     "applied": outcome.applied,
@@ -1329,6 +1377,53 @@ mod tests {
             ..info
         };
         assert!(prev_window_patch(&unset, &["x".into(), "y".into()]).is_empty());
+    }
+
+    /// 布局解析三档：id 命中 > 名字唯一命中 > 名字歧义拒绝 / 无命中报错。
+    /// id 形如 `l-<毫秒>`，人手打不出来，所以名字必须能用；但同名多条不能猜。
+    #[test]
+    fn layout_resolves_by_id_then_unique_name() {
+        use crate::skin::types::LayoutPreset;
+        let mk = |id: &str, name: &str, n: usize| {
+            let mut skins = std::collections::HashMap::new();
+            for i in 0..n {
+                skins.insert(
+                    format!("skin{i}"),
+                    crate::skin::types::LayoutSkin {
+                        x: None,
+                        y: None,
+                        width: 200,
+                        height: 200,
+                        visible: false,
+                    },
+                );
+            }
+            LayoutPreset {
+                id: id.to_string(),
+                name: name.to_string(),
+                skins,
+            }
+        };
+        let list = vec![
+            mk("l-1", "工作", 3),
+            mk("l-2", "游戏", 2),
+            mk("l-3", "工作", 1),
+        ];
+        // id 优先，即使该 id 与某名字长得一样
+        assert_eq!(resolve_layout(&list, "l-2").unwrap().name, "游戏");
+        // 唯一名字命中
+        assert_eq!(resolve_layout(&list, "游戏").unwrap().id, "l-2");
+        // 同名两条 = 拒绝，并把各条 id 摆出来让人自己挑
+        let e = resolve_layout(&list, "工作").unwrap_err();
+        assert!(e.contains("2 presets share the name"), "{e}");
+        assert!(e.contains("l-1") && e.contains("l-3"), "{e}");
+        // 无命中指路到 layouts
+        let e = resolve_layout(&list, "nope").unwrap_err();
+        assert!(e.contains("no layout preset matches"), "{e}");
+        assert!(e.contains("layouts"), "{e}");
+        // 一条都没存过要直说，别让人以为是名字写错了
+        let e = resolve_layout(&[], "任意").unwrap_err();
+        assert!(e.contains("saved yet"), "{e}");
     }
 
     /// `list <皮肤 id>` 的形状：**当前值与来源必须在每一项自己身上**。

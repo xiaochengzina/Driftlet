@@ -36,6 +36,7 @@ pub enum Op {
     Install,
     Remove,
     ApplyLayout,
+    Layouts,
     SetSetting,
     Window,
     SetWindow,
@@ -57,6 +58,7 @@ impl Op {
             Op::Install => "install",
             Op::Remove => "remove",
             Op::ApplyLayout => "apply-layout",
+            Op::Layouts => "layouts",
             Op::SetSetting => "set-setting",
             Op::Window => "window",
             Op::SetWindow => "set-window",
@@ -76,6 +78,7 @@ impl Op {
         Op::Install,
         Op::Remove,
         Op::ApplyLayout,
+        Op::Layouts,
         Op::SetSetting,
         Op::Window,
         Op::SetWindow,
@@ -89,7 +92,7 @@ impl Op {
     /// 授权档位：Read 随时可用；Write 需要设置页开关（默认关）。
     pub fn tier(self) -> Tier {
         match self {
-            Op::Status | Op::List | Op::Window => Tier::Read,
+            Op::Status | Op::List | Op::Window | Op::Layouts => Tier::Read,
             // logs 刻意归 Write 档：日志行里可能带路径与 URL，而只读档不受
             // 开关限制——「默认关」是唯一真防线，不该替它开一条常开的出口
             _ => Tier::Write,
@@ -134,7 +137,14 @@ impl Op {
                 "<skin id>",
                 "delete the skin folder; unload it first. Cannot be undone",
             ),
-            Op::ApplyLayout => ("<layout id>", "apply a named layout preset"),
+            Op::ApplyLayout => (
+                "<layout id or name>",
+                "apply a layout preset; the id is a timestamp nobody types by hand, so the preset's exact name works too (run `layouts` to list them; a name shared by several presets is refused instead of guessed)",
+            ),
+            Op::Layouts => (
+                "",
+                "list the layout presets (id / name / how many skins each holds) - either value feeds apply-layout",
+            ),
             Op::SetSetting => (
                 "<skin id> <setting key> <value>",
                 "change a skin setting; values are JSON (number / boolean / array), a bare word is treated as text",
@@ -306,6 +316,8 @@ mod tests {
         assert_eq!(Op::Logs.tier(), Tier::Write);
         // window 只给几何与层级，跟着 list 走读档；set-window 才是写
         assert_eq!(Op::Window.tier(), Tier::Read);
+        assert_eq!(Op::Layouts.tier(), Tier::Read);
+        assert!(!Op::Layouts.undoable(), "只列布局，不改状态");
         assert_eq!(Op::SetWindow.tier(), Tier::Write);
         assert!(
             Op::SetWindow.undoable(),
