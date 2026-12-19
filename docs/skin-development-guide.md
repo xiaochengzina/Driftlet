@@ -1046,7 +1046,7 @@ Writes the value of a custom setting item into `settings.json` in its own folder
 
 F12 DevTools is disabled by the platform in skin windows (enable Settings → Advanced → Developer Mode for on-device debugging, then F12 / Ctrl+Shift+I opens it), so the injected bridge automatically forwards the page's console output to the host log — no code needed:
 
-- `console.log/info/debug` are recorded as info, `console.warn` as warning, `console.error` as error;
+- `console.log/info/debug` are recorded as info, `console.warn` as warning, `console.error` as error; format directives in the first argument (`%s/%d/%i/%f/%o/%O/%%/%c`) are substituted per the Console spec — `%d/%i` truncate, `%c` consumes its style argument and prints nothing, unfilled directives stay literal and leftover arguments are still appended — so `console.log('offset=%s', 0.5)` forwards as `offset=0.5`;
 - uncaught script exceptions (with file and line), unhandled Promise rejections, resource load failures (img/script/link), and CSP violations also land in the log as errors;
 - view them in **Manager → Settings → Advanced → Logs → Open Log Window** — the source filter narrows down to a single skin;
 - forwarding has built-in flood protection (consecutive duplicates collapse into `(xN)`, batched reporting every 250 ms, overflow dropped with a notice) — still, avoid logging from hot paths (e.g. a `requestAnimationFrame` callback);

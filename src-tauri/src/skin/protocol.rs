@@ -763,12 +763,44 @@ window.driftlet=window.__DESK_PP__;
     // swallowed silently.
     try {{ window.__DESK_PP__.invoke('skin_console_log', {{entries: entries}}).catch(function(){{}}); }} catch (e) {{}}
   }}
+  // Console 规范里的占位替换：%s 字符串、%d/%i 取整、%f 数值、%o/%O 展开、
+  // %c 吃掉参数但不输出样式（转发给宿主没有 CSS 可放）。参数用尽后剩余的指令
+  // 原样留着，没用完的参数照常追加——与 DevTools 显示一致，否则作者会看到
+  // "offset=%s peak=%s 0.5 0.5" 这种半截（1.3.0 实测）。
+  function fmtArgs(args){{
+    var first = args.length ? args[0] : null;
+    if (typeof first !== 'string' || first.indexOf('%') < 0) {{
+      return Array.prototype.map.call(args, ser).join(' ');
+    }}
+    var i = 1;
+    var out = first.replace(/%([sdifoOc%])/g, function(m, c){{
+      if (c === '%') return '%';
+      if (c === 'c') {{ i += 1; return ''; }}
+      if (i >= args.length) return m;
+      var v = args[i];
+      i += 1;
+      if (c === 's') return typeof v === 'string' ? v : ser(v);
+      if (c === 'd' || c === 'i') {{
+        var n = Number(v);
+        return isFinite(n) ? String(Math.trunc(n)) : 'NaN';
+      }}
+      if (c === 'f') {{
+        var f = Number(v);
+        return isFinite(f) ? String(f) : 'NaN';
+      }}
+      return ser(v);
+    }});
+    var rest = [];
+    for (; i < args.length; i++) rest.push(ser(args[i]));
+    return rest.length ? out + ' ' + rest.join(' ') : out;
+  }}
+
   var LEVELS = {{log: 'info', info: 'info', debug: 'info', warn: 'warn', error: 'error'}};
   ['log','info','debug','warn','error'].forEach(function(name){{
     var orig = console[name];
     if (typeof orig !== 'function') return;
     console[name] = function(){{
-      try {{ enqueue(LEVELS[name], Array.prototype.map.call(arguments, ser).join(' ')); }} catch (e) {{}}
+      try {{ enqueue(LEVELS[name], fmtArgs(arguments)); }} catch (e) {{}}
       return orig.apply(console, arguments);
     }};
   }});
