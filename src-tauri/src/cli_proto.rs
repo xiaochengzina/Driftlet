@@ -162,7 +162,7 @@ impl Op {
             ),
             Op::SetWindow => (
                 "<skin id> <key=value> [...]",
-                "change window config keys, all validated before anything is applied; placement spells as always_on_top=true / on_desktop=true or placement=top|desktop. Undoable",
+                "change window config keys; unknown keys and wrong types reject the whole command, out-of-range numbers are clamped the way the manager panel does and the answer reports what actually landed in applied; placement spells as always_on_top=true / on_desktop=true or placement=top|desktop. Undoable",
             ),
             Op::Logs => (
                 "[count] [after seq] [filter]...",

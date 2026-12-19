@@ -1100,8 +1100,9 @@ fn window(app: &AppHandle, args: serde_json::Value) -> Response {
     }
 }
 
-/// 把改前的窗口配置折成「只含被改的那几个键」的 patch，供撤销回填。
-fn prev_window_patch(
+/// 把窗口配置折成「只含这几个键」的 patch：改前用它取撤销项，改后用同一份
+/// 取值给响应回显**实际落地值**（越界值会被 impl 钳制，不回显就看不出来）。
+fn window_patch_of(
     info: &crate::skin_api::SkinWindowConfigInfo,
     keys: &[String],
 ) -> serde_json::Map<String, serde_json::Value> {
@@ -1195,7 +1196,7 @@ fn set_window(app: &AppHandle, args: serde_json::Value) -> Response {
     };
     // 撤销项在应用**之前**取：改完就读不到改前值了
     let prev = match crate::skin_api::window_config_of(app, sid) {
-        Ok(info) => prev_window_patch(&info, &wrote),
+        Ok(info) => window_patch_of(&info, &wrote),
         Err(e) => return Response::err(code::BAD_REQUEST, e),
     };
     match crate::skin_api::apply_window_patch(app, sid, &patch) {
@@ -1204,12 +1205,18 @@ fn set_window(app: &AppHandle, args: serde_json::Value) -> Response {
                 skin: sid.to_string(),
                 prev,
             }));
+            // 回显**实际落地值**：越界数字由 impl 按面板同规则钳制（opacity=9 → 1.0、
+            // zoom=99 → 2.0），只回 changed 列表的话，调用方得再调一次 window 才知道
+            // 自己那条命令到底改成了什么（1.3.0 实测）。读不回显不影响改动本身。
+            let applied = crate::skin_api::window_config_of(app, sid)
+                .map(|info| serde_json::Value::Object(window_patch_of(&info, &wrote)))
+                .unwrap_or(serde_json::Value::Null);
             ok_action(
                 app,
                 Op::SetWindow,
                 sid,
                 undo_id,
-                serde_json::json!({ "changed": wrote }),
+                serde_json::json!({ "changed": wrote, "applied": applied }),
             )
         }
         Err(e) => Response::err(code::EXEC_FAILED, e),
@@ -1501,7 +1508,7 @@ mod tests {
             width: 300,
             height: 400,
         };
-        let prev = prev_window_patch(
+        let prev = window_patch_of(
             &info,
             &["opacity".into(), "always_on_top".into(), "placement".into()],
         );
@@ -1511,7 +1518,7 @@ mod tests {
         // placement 从两个布尔折回来
         assert_eq!(prev["placement"], serde_json::json!("top"));
         // 未知键不塞进去（apply 那侧会整段拒绝，撤销不能自己先炸）
-        let odd = prev_window_patch(&info, &["bogus".into()]);
+        let odd = window_patch_of(&info, &["bogus".into()]);
         assert!(odd.is_empty());
         // 改前没有落过位置（None）时不塞 null，那会让整个撤销 patch 被拒
         let unset = crate::skin_api::SkinWindowConfigInfo {
@@ -1519,7 +1526,7 @@ mod tests {
             y: None,
             ..info
         };
-        assert!(prev_window_patch(&unset, &["x".into(), "y".into()]).is_empty());
+        assert!(window_patch_of(&unset, &["x".into(), "y".into()]).is_empty());
     }
 
     /// `logs` 的过滤器只看形态、不看位置：数字=轮询水位、级别词=级别、其余=来源。
