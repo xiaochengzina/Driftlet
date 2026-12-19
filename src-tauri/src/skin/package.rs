@@ -113,6 +113,16 @@ pub fn inspect_package(
     result
 }
 
+/// 文件夹名与皮肤 id 是否指同一个目录——判据跟着平台的文件名大小写语义走，
+/// 而不是字符串相等（理由见 `install_package` 内的遮蔽拦截注释）。
+fn folder_same_as_id(folder: &str, id: &str) -> bool {
+    if cfg!(windows) {
+        folder.eq_ignore_ascii_case(id)
+    } else {
+        folder == id
+    }
+}
+
 /// 安装（或更新）皮肤包。调用方负责：已加载的皮肤先卸载、安装后再加载。
 /// 启动恢复 `skins/` 内的逐文件夹暂存残留（`.<folder>.old` / `.staging-*`）。
 /// 三段式替换（包安装/选择性导入/从源同步共用）崩溃在「让位 → 拷入」之间
@@ -182,6 +192,16 @@ pub fn install_package(package_path: &Path, skins_dir: &Path, lang: &str) -> Res
     // 一律落在 skins/<id>——若已有「id 相同但文件夹名 ≠ id」的皮肤（如文件夹
     // 直装 "CoolWidget"），新包装上后会被静默遮蔽、永远加载旧版本。安装前
     // 拦下并引导先移除旧副本。
+    //
+    // 比较口径必须跟着文件系统的语义：**Windows 路径不分大小写**，
+    // `Stock-market-index` 与 id `stock-market-index` 是同一个目录（三段式
+    // 替换照常走通，替换后目录名按 id 落回）。按字符串相等判定会把这种
+    // 「资源管理器改过大小写」的存量皮肤当成另一副本拦下，开发期
+    // pack → install 的升级链路直接堵死（1.3.0 维护者实测）。非 Windows 大小写
+    // 敏感，那种情况真是两个目录，拦截照旧。
+    // 残余缝隙：非 ASCII 的大小写折叠（NTFS 认，eq_ignore_ascii_case 不认）
+    // 仍会被拦——皮肤 id 只允许小写 ASCII，命中它需要文件夹名带变音字符，
+    // 宁可多拦不可漏放。
     if let Some(existing) = loader::scan_skins_directory(skins_dir)
         .into_iter()
         .find(|s| s.id == id)
@@ -192,7 +212,7 @@ pub fn install_package(package_path: &Path, skins_dir: &Path, lang: &str) -> Res
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_string();
-        if folder != id {
+        if !folder_same_as_id(&folder, &id) {
             return Err(format!(
                 "another copy of skin '{}' already exists at folder '{}' — remove it first, then install again",
                 id, folder
@@ -963,6 +983,77 @@ mod tests {
         assert_eq!(info.status, "reinstall");
         let info = inspect_package(&pkg1, &skins, "zh-CN").unwrap();
         assert_eq!(info.status, "downgrade");
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&skins);
+    }
+
+    /// 文件夹名只差大小写 = Windows 上的同一个目录，**不得**当成另一副本拦下。
+    /// 1.3.0 实测：维护者目录叫 `Stock-market-index`、id 是小写，`install` 恒被
+    /// 拒，而唯一的出路（先 `remove`）又撞上目录被占用——开发期升级链路走不通。
+    #[test]
+    fn install_updates_folder_differing_only_by_case() {
+        let dir = unique_dir("case");
+        let skins = unique_dir("skins");
+        // 模拟「文件夹直装」的存量皮肤：目录名首字母大写，manifest 里的 id 是小写
+        let folder = skins.join("My-Skin-Case");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("skin.json"),
+            r#"{"id":"my-skin-case","name":"C","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(folder.join("index.html"), "<html></html>").unwrap();
+
+        let pkg = write_package_named(
+            &dir,
+            "v2.dskin",
+            r#"{"id":"my-skin-case","name":"C","version":"2.0.0"}"#,
+            false,
+        );
+        let result = install_package(&pkg, &skins, "zh-CN");
+        if cfg!(windows) {
+            result.expect("只差大小写的目录应走更新路径，而不是被遮蔽拦截");
+            // 替换后目录名按 id 落回，内容是新版本
+            let manifest = loader::load_skin_manifest(&skins.join("my-skin-case")).unwrap();
+            assert_eq!(manifest.version.as_deref(), Some("2.0.0"));
+        } else {
+            // 大小写敏感的平台这才是两个真副本，遮蔽拦截照旧生效
+            assert!(result.unwrap_err().contains("another copy"));
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&skins);
+    }
+
+    /// 真正不同的文件夹名（大小写差异之外的差异）照旧拦下——遮蔽防线不能被
+    /// 上面那条一并放宽掉。
+    #[test]
+    fn install_still_blocks_a_genuinely_different_folder() {
+        let dir = unique_dir("other");
+        let skins = unique_dir("skins");
+        let folder = skins.join("CoolWidget");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("skin.json"),
+            r#"{"id":"cool-widget","name":"C","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(folder.join("index.html"), "<html></html>").unwrap();
+
+        let pkg = write_package_named(
+            &dir,
+            "v2.dskin",
+            r#"{"id":"cool-widget","name":"C","version":"2.0.0"}"#,
+            false,
+        );
+        let err = install_package(&pkg, &skins, "zh-CN").unwrap_err();
+        assert!(err.contains("another copy"), "unexpected error: {}", err);
+        assert!(
+            folder.join("skin.json").exists(),
+            "拦截不该动存量皮肤: {:?}",
+            folder
+        );
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&skins);
