@@ -52,6 +52,7 @@ function fmtTime(tsMs: number): string {
 
 function sourceLabel(source: string): string {
   if (source === 'backend') return t('log.sourceBackend');
+  if (source === 'cli') return t('log.sourceCli');
   if (source.startsWith('skin:')) return `${t('log.sourceSkin')} ${source.slice(5)}`;
   return source;
 }

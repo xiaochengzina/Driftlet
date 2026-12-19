@@ -328,6 +328,21 @@ pub async fn undo_action(app: &tauri::AppHandle, id: u64) -> Result<String, Stri
     res
 }
 
+/// CLI 自己产生的记录统一走 source=`cli`（而不是 `backend`）。
+///
+/// 为什么要独立：`app_log` 只把 Warn 及以上收进日志窗口缓冲（审计行必须留痕，
+/// 见《关键机制》），可一旦混进 `backend`，只要用过命令行，日志窗口就永远
+/// "有警告"——真实警告被几十条审计行淹掉（1.3.0 实测 45 条全是审计行）。
+/// 分源之后：留痕不变，界面与 `logs` 都能一键滤掉。
+///
+/// 不走 `log::warn!` 是因为那条路把 source 定死成 `backend`；这里自己补一行
+/// stderr（等价于自定义 logger 原来的开发期可见性），再直接入缓冲。
+fn cli_note(msg: impl Into<String>) {
+    let msg = msg.into();
+    eprintln!("[WARN][driftlet_lib::cli] {msg}");
+    crate::app_log::push(crate::app_log::LogLevel::Warn, "cli", msg);
+}
+
 /// 审计日志用的参数摘要：只暴露条数与每项长度，不落用户路径原文。
 fn arg_summary(args: &serde_json::Value) -> String {
     match args.as_array() {
@@ -381,14 +396,18 @@ pub fn handle_request(app: &AppHandle, token: &str, line: &str) -> Response {
     // 而这条恰恰是用户没在界面上点过的改动——「谁动了我的桌面」唯一可查的记录。
     // args 只记条数与每项长度，不把用户路径整段抄进日志（里面可能有敏感目录名）。
     if Op::parse(&req.op).map(|o| o.tier()) == Some(Tier::Write) {
-        log::warn!("cli-audit: op={} args={}", req.op, arg_summary(&req.args));
+        cli_note(format!(
+            "cli-audit: op={} args={}",
+            req.op,
+            arg_summary(&req.args)
+        ));
     }
     let Some(op) = Op::parse(&req.op) else {
-        log::warn!("cli: rejected unknown op {:?}", req.op);
+        cli_note(format!("cli: rejected unknown op {:?}", req.op));
         return Response::err(code::UNKNOWN_OP, format!("unknown command: {}", req.op));
     };
     if op.tier() == Tier::Write && !control_enabled(app) {
-        log::warn!("cli: write op {} refused — control disabled", op.name());
+        cli_note(format!("cli: write op {} refused — control disabled", op.name()));
         return Response::err(
             code::CONTROL_DISABLED,
             "command-line control is off: enable 'Allow command-line control of this Driftlet' in the manager under Settings -> Advanced",
