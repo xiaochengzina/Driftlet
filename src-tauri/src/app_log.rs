@@ -78,6 +78,26 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 /// setup 时注入的 AppHandle：push 时向日志窗口（若开着）定向 emit。
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
+/// 淘汰时向后扫描的窗口：`push` 是热路径（皮肤 console 洪峰最坏 ~600 条/秒），
+/// 在中段做一次 O(n) 移除不值；队首 64 条里没有 Info 就当没有，退回丢最旧。
+const EVICT_SCAN: usize = 64;
+
+/// 满时的淘汰策略（1.3.0 定案）：**先丢最旧的 Info 流水**，Warn/Error 尽量活得久。
+/// 理由：审计与皮肤 console 的 info 洪峰正是把真实警告挤出去的那股水——同一条
+/// `logs` 通道里，级别才是"值不值得留"的信号，来源不是。队首窗口内一个 Info 都
+/// 没有时（整段都是警告）退回丢最旧，保证不出现"环满了却塞不进新警告"。
+fn evict(buf: &mut VecDeque<LogEntry>) {
+    if let Some(pos) = buf
+        .iter()
+        .take(EVICT_SCAN)
+        .position(|e| e.level == LogLevel::Info)
+    {
+        buf.remove(pos);
+    } else {
+        buf.pop_front();
+    }
+}
+
 pub fn set_app_handle(app: AppHandle) {
     let _ = APP.set(app);
 }
@@ -108,7 +128,7 @@ pub fn push(level: LogLevel, source: impl Into<String>, message: impl Into<Strin
     {
         let mut buf = BUF.lock().unwrap_or_else(|e| e.into_inner());
         while buf.len() >= MAX_ENTRIES {
-            buf.pop_front();
+            evict(&mut buf);
         }
         buf.push_back(entry.clone());
     }
@@ -226,24 +246,45 @@ pub fn init_logger() {
 mod tests {
     use super::*;
 
-    /// 前端快照与后端环解耦：环里留 5000，窗口只拿最近 1000，且拿到的是最新的。
+    /// 淘汰策略纯函数化（`evict`）：满环时**先丢队首窗口内最旧的 Info**，
+    /// 一个 Info 都没有才退回丢最旧。写成纯函数是有原因的——BUF 是全局静态，
+    /// 多开一个动它的 #[test] 会和既有那条顺序断言并行互踩（文件里已写明这条纪律）。
     #[test]
-    fn window_entries_is_newer_subset_of_the_ring() {
-        clear();
-        for i in 0..(MAX_ENTRIES + 40) {
-            push(LogLevel::Info, "backend", format!("m-{}", i));
+    fn eviction_spares_warn_and_error_over_info() {
+        let mk = |level, seq| LogEntry {
+            seq,
+            ts_ms: 0,
+            level,
+            source: "backend".into(),
+            message: format!("{}-{}", level as u8, seq),
+        };
+        // 队首是警告、后面跟着 info：丢的必须是 info
+        let mut buf = std::collections::VecDeque::from(vec![
+            mk(LogLevel::Warn, 1),
+            mk(LogLevel::Info, 2),
+            mk(LogLevel::Info, 3),
+        ]);
+        evict(&mut buf);
+        assert_eq!(buf.len(), 2);
+        assert_eq!(buf[0].level, LogLevel::Warn, "早期警告被挤掉了");
+        assert!(!buf.iter().any(|e| e.seq == 2), "该丢的是最旧的 info");
+
+        // 全是警告：退回丢最旧，不能因为"没有 info 可丢"就停止淘汰
+        let mut allw =
+            std::collections::VecDeque::from(vec![mk(LogLevel::Error, 1), mk(LogLevel::Warn, 2)]);
+        evict(&mut allw);
+        assert_eq!(allw.len(), 1);
+        assert_eq!(allw[0].seq, 2);
+
+        // 扫描窗口之外才有的 info 不该被找到（热路径不做 O(n) 中段删除）
+        let mut far = std::collections::VecDeque::new();
+        for i in 0..(EVICT_SCAN as u64) {
+            far.push_back(mk(LogLevel::Warn, i));
         }
-        assert_eq!(entries().len(), MAX_ENTRIES);
-        let w = window_entries();
-        assert_eq!(w.len(), WINDOW_ROWS);
-        assert_eq!(w.last().unwrap().message, format!("m-{}", MAX_ENTRIES + 39));
-        assert_eq!(
-            w.first().unwrap().message,
-            entries()[MAX_ENTRIES - WINDOW_ROWS].message
-        );
-        // seq 仍然是单调的（前端按 seq 去重合并依赖这一点）
-        assert!(w.windows(2).all(|p| p[0].seq < p[1].seq));
-        clear();
+        far.push_back(mk(LogLevel::Info, 999));
+        evict(&mut far);
+        assert_eq!(far.len(), EVICT_SCAN, "超出扫描窗口就退回丢最旧");
+        assert_eq!(far.back().unwrap().seq, 999);
     }
 
     #[test]
@@ -264,6 +305,19 @@ mod tests {
         );
         // seq 单调递增
         assert!(list.windows(2).all(|w| w[0].seq < w[1].seq));
+
+        // 前端快照与后端环解耦：环里 5000，窗口只拿最近 1000，且是最新那段
+        let w = window_entries();
+        assert_eq!(w.len(), WINDOW_ROWS);
+        assert_eq!(
+            w.last().unwrap().message,
+            format!("msg-{}", MAX_ENTRIES + 9)
+        );
+        assert_eq!(
+            w.first().unwrap().message,
+            format!("msg-{}", MAX_ENTRIES + 10 - WINDOW_ROWS)
+        );
+        assert!(w.windows(2).all(|p| p[0].seq < p[1].seq));
 
         // clear
         clear();
